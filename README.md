@@ -164,7 +164,7 @@ e2et commands session start --json
 | `verify`, `land`, `case list`, `case run` | Replay, save, discover, and rerun cases |
 
 The [Skill](skills/e2et/SKILL.md) and its detailed references are currently in Chinese:
-[Setup and identity](skills/e2et/references/setup-auth.md) · [Page operations](skills/e2et/references/operations.md) · [UI checks](skills/e2et/references/ui-check.md) · [Results and reports](skills/e2et/references/acceptance.md) · [Cases and replay](skills/e2et/references/cases.md) · [Troubleshooting](skills/e2et/references/tool-issues.md).
+[Setup and identity](skills/e2et/references/setup-auth.md) · [Page operations](skills/e2et/references/operations.md) · [UI checks](skills/e2et/references/ui-check.md) · [Results and reports](skills/e2et/references/acceptance.md) · [Cases and replay](skills/e2et/references/cases.md).
 
 ## Develop from source
 

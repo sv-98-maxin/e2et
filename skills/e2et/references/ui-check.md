@@ -1,58 +1,38 @@
-# 断言与 UI 诊断
+# UI 断言与诊断边界
 
-先查 `e2et commands assert --json` 及所需 page/capture 定义；结果判读见 [acceptance.md](acceptance.md)。预期来自用户或已核实的场景，不从当前页面值反推“应该是什么”。
+## 怎么验、什么算 UI bug
 
-## 选对应证据
+先按需求、设计稿或已确认的基线定预期，在约定的视口、数据和页面状态下核对实际。别拿当前页面反填预期；完成态截图用来说明视觉差异，不替代正式断言。
 
-| 需要核对 | 命令 |
-|---|---|
-| 可见文本、字段、表格行 | assert text / field / table-row |
-| 展示、提示、URL | assert visible / absent / toast / url |
-| localStorage / 全局标量 | page read 观察；assert data 正式核值 |
-| CSS 计算样式 | assert style |
-| DOM 属性、数量、几何、图片与溢出 | assert element |
-| Console 条件 | page console 观察；assert console 正式核值 |
-| 请求体/query、响应/安全响应头 | assert request / api，见 acceptance |
-| UI 异常候选 | page inspect，候选本身不是断言 |
-| 视觉完成态 | page screenshot --group，截图本身不是断言 |
+判定一个现象是不是 UI bug，走同一路径不管现象是什么：
+1. **预期是什么** — 需求文档、设计稿、已验证的基线、或同产品同类页面的惯例。没依据就先问人或记「预期不明」，别自己编。
+2. **实际是什么** — 用正式断言（assert text/style/element/visible/console）取证，不靠 inspect 候选或截图猜测。
+3. **差异是否影响用户** — 内容不可读、控件不可操作、信息不准确就算；仅视觉细微差异不影响功能不算。拿不准影响就记「待确认」。
 
-```bash
-e2et assert text -s '<sid>' '<预期文本>' --within '<target>' --group '<group>'
-e2et assert field -s '<sid>' '<字段标签>' '<预期值>' --group '<group>'
-e2et assert visible -s '<sid>' '<target>' --group '<group>'
-e2et assert url -s '<sid>' '<URL片段>' --group '<group>'
-e2et assert data -s '<sid>' --local-storage '<key>' --path '<dot-path>' --equals '<value>' --group '<group>'
-```
+现象不在下表里不代表不是 bug，用上面三步判定就行。表里只是常见类型的取证实例。
 
-## 样式与元素
+| 常见类型 | 判定要点 | 取证 |
+|---|---|---|
+| 溢出、裁切、遮挡 | 应可读的被截掉、应可用的够不到 → bug；设计允许的滚动不算 | `assert element` 核几何，配截图 |
+| 图片加载失败 | 完成态仍不可用 → bug；未触发懒加载不算 | `assert element` 核 `image.complete`/`naturalWidth` |
+| 原始值泄露 | `undefined`/`null`/翻译 key/错误栈出现在用户界面 → bug | `assert text` 核应显文案 |
+| 样式偏差 | 计算值或效果与约定不符 → bug；纯主观不适不算 | `assert style` 核计算值，配截图 |
+| 文字挤压/重叠/截断 | 影响可读性 → bug；设计意图的紧凑不算 | `assert style` 核字号/行高/溢出，配截图 |
+| 交互无响应 | 前置正确但操作后无预期结果 → bug | 核 state/请求/Console，见交互章节 |
 
-```bash
-e2et assert style -s '<sid>' '<target>' --property '<css>' --equals '<计算值>' --group '<group>'
-e2et assert style -s '<sid>' '<target>' --property '<css>' --equals '<计算值>' --pseudo before --all --group '<group>'
-e2et assert element -s '<sid>' '<target>' --property count --expect '== 0' --group '<group>'
-```
+`page inspect` 只找候选：有候选不等于 FAIL，没候选不等于 PASS。实际与预期的差异有证据才确认 bug；预期不明或证据不足就记「待确认」，别硬判。
 
-- style 默认要求唯一目标；all 核全部匹配。伪元素用 pseudo before/after，不能以宿主样式代替。
-- CSS 规则文本不是计算样式。style 零匹配不通过；element count 允许 0，text/rect/scroll/client/image/overflowX 等属性零匹配不通过。
-- 布局预期用对应计算值/几何断言与截图说明；不能仅凭“看起来变了”判定。
+## 样式、数量和 Console
 
-## Console 与 UI 诊断
+普通文本、字段、可见性、URL 等断言从 `commands assert` 查参数。观察用 page read/console，正式判值用 assert data/console。
 
-```bash
-e2et page console -s '<sid>'
-e2et assert console -s '<sid>' --no-error --group '<group>'
-e2et assert console -s '<sid>' --level error --contains '<文本>' --count '<n>' --group '<group>'
-e2et page inspect -s '<sid>' --check overflow --within '<target>' --group '<group>'
-```
+- assert style 核计算样式，默认唯一匹配；`--all` 核全部，`--pseudo before|after` 独立核伪元素。CSS 规则文本或宿主样式不能替代。
+- style 零匹配失败；assert element 的 count 可以为 0，其他属性零匹配失败。几何、溢出或图片结果按任务给定预期断言。
+- 要逐字比较元素文本，用 `assert element --property text --expect '== "  草稿  "'`。内层双引号是 JSON 字符串，保留首尾空格；变量值先用 `JSON.stringify` 或 `jq --arg` 编码，再将整个表达式作为一个参数传入。`assert text` 只检查包含。
+- Console 默认检查本次 session；只核某次动作才用 `--scope action`。console.assert 失败计 error；未订阅、日志截断或 frame 归属未知时，no-error 不能证明无错误。
 
-- console 默认 scope session；仅检查某次动作时显式 scope action。console.assert 失败计 error。
-- 未订阅、日志截断或 frame 归属/完整性不明时，不以 no-error 宣称无错误；warning 保留事实，可说明噪音但不删证据。
-- inspect 支持 text-artifacts / i18n / overflow / broken-images / error-exposure。within 须唯一；可加 frame。它返回诊断候选，不产生业务 PASS；与本次预期有关时用正式 assert 确认，证据不足就说明未查清。
+## iframe 与交互结果
 
-## iframe 与交互
+frame 的文本、字段、可见性、样式、元素和 Console 检查显式带 `--frame`，不能拿外层 DOM 推断内层结果。定位规则见[交互](operations.md)。
 
-- frame 内动作、文本/字段/可见/样式/元素/console 检查显式带 `--frame '<name|url_contains|selector>'`；先 page state --frame，再用显式 target，不用主文档索引替代。
-- click/hover/type 后核用户要求的可观察结果。菜单打开不能证明选择成功，接口成功不能证明渲染成功。
-- 按钮无响应时检查 state、请求与 console；页面含 frame 时查对应 frame。没有证据就说明未查清，不猜“前端/后端 bug”。
-- 需要 blur 校验时用 type/press Tab 等实际交互。等待依附触发动作，写操作不为修断言重复执行。
-- 完成态截图放在本 group 全部动作、断言和其他证据之后；命令与 plan 规则集中在 acceptance。
+接口成功、菜单展开或字段已填写都不能替代任务要求的最终页面结果。截图归组和时序见[报告](acceptance.md)。

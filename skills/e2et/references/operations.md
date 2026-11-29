@@ -1,98 +1,37 @@
-# 页面操作、定位与动态值
+# 交互中的特殊语义
 
-参数以本次 `e2et commands page [SUB] --json` 为准。身份见 [setup-auth.md](setup-auth.md)，断言见 [ui-check.md](ui-check.md)，报告见 [acceptance.md](acceptance.md)。
+## 定位与等待
 
-## 观察与定位
-
-```bash
-e2et page open -s '<sid>' '<url>' --intent '<意图>' --group '<group>'
-e2et page state -s '<sid>'
-e2et page state -s '<sid>' --frame '<name|url_contains|selector>'
-e2et page read -s '<sid>' --local-storage '<key>' --path '<dot-path>'
-e2et page read -s '<sid>' --global '<全局标量>'
-```
-
-- state 提供 DOM/ARIA、tabs/frames 和当前可交互元素索引。open/动作响应的 elements 摘要不是可复用 state 索引。
-- DOM、弹窗、导航或刷新后重新取 state；旧 `[N]` 不复用。frame 快照不发可操作索引。
-- page read 只读 localStorage/全局标量，不断言；核值用 assert data。
-
-**target 是位置参数，不是 `--target`：**
-
-| 写法 | 含义 |
-|---|---|
-| `[N]` | 最新主文档 state 索引 |
-| `role=角色[:名称]` | ARIA role 与 accessible name |
-| `label=标签` / `text=文本` | accessible name / 可见文本 |
-| `testid=值` | data-testid |
-| `css=选择器` | CSS 选择器 |
-| 裸字符串 | accessible name |
-
-优先 role/name/label/text，用户给定 selector 时显式使用。歧义或缺失时读新 state 修正，不猜坐标或组件私有结构。frame 内用显式 target 与 `--frame`，不用 `[N]` 或 `frame[N]`。
-
-## 动作与等待
+`page state -s '<sid>'` 提供当前 DOM/ARIA、tabs/frames 和主文档 `[N]` 索引。动作返回的 elements 摘要不是 state 索引；DOM、导航、弹窗变化后旧索引不复用。优先用稳定的 `role=`、`label=` 或 `text=` 定位；用 CSS 时写 `css=<selector>`，裸字符串按名称或可见文本查找。
 
 ```bash
-e2et page click -s '<sid>' '<target>' --intent '<意图>' --group '<group>'
-e2et page click -s '<sid>' '<target>' --clicks 2 --intent '<双击意图>'
-e2et page hover -s '<sid>' '<target>' --intent '<意图>'
-e2et page fill -s '<sid>' '<target>' '<value>' --intent '<意图>'
-e2et page type -s '<sid>' '<target>' '<value>' --intent '<意图>'
-e2et page press -s '<sid>' 'Tab' --intent '<意图>'
-e2et page select -s '<sid>' '<target>' '<option>' --intent '<意图>'
-e2et page choose -s '<sid>' '<target>' '<option1>' '<option2>' --intent '<意图>'
-e2et page category -s '<sid>' '<target>' '<一级>' '<二级>' --intent '<意图>'
-e2et page upload -s '<sid>' '<target>' '<file>' --intent '<意图>'
+e2et page click -s '<sid>' 'role=button:搜索' --intent '搜索' --group search --wait-text '搜索完成'
 ```
 
-- fill 聚焦、清空并写值；需逐字符键盘事件时用 type，不能假定 fill 触发所需业务 onChange。日期文本框可 fill，日历面板按实际 state 编排。
-- select 对应标准 select/combobox；choose 对应多选；支持过滤的控件可用 `--filter-text`。选择后核实际值，菜单打开不代表已选择。
-- 双击用 `--clicks 2`，不拆成两次普通 click。按键名以当前定义为准。
-- hover 后浮层由 CLI 保持，立即断言/截图；tooltip 可能在 portal，不只查触发元素子树。
-- 文件上传需要真实存在的文件。原生 alert/confirm/prompt 在触发动作上预登记 `--dialog accept|dismiss`，prompt 可配 `--prompt-text`。
+target 是位置参数。frame 内先 `page state --frame '<name|url_contains|selector>'`，再用显式 target 和同一 `--frame`，不用主文档 `[N]`。新 tab 从 state 的 tabs 选择 `switch-tab`；同 tab 导航可在触发动作上挂 `--wait-url`。
 
-动作自带 DOM settle；需要明确完成条件时把等待挂在触发动作上，不插 sleep：
+动作自带 settle；明确完成条件用该动作的 `--wait-api/element/gone/text/url`，预算用 `--wait-timeout-ms`，至少配一个条件。请求完成不等于页面业务成功，仍核预期。
 
-| 参数 | 条件 |
-|---|---|
-| `--wait-api '<path>'` | 已知请求完成 |
-| `--wait-element '<target>'` / `--wait-gone '<target>'` | 出现 / 消失 |
-| `--wait-text '<text>'` / `--wait-url '<片段>'` | 文本出现 / URL 包含 |
-| `--wait-timeout-ms '<n>'` | 正整数预算，须配至少一个 wait 条件 |
+## 输入与控件
 
-同 tab 导航在 click 上加 wait-url；新 tab 先 state 核 tabs，再 `page switch-tab -s '<sid>' --url-contains '<片段>' --intent '<意图>'`。也有 back/refresh。接口 settle 不证明页面业务成功，仍需对应 assert。
+- fill 清空并一次写入；需要逐字符键盘事件用 type，需要 blur 校验用 press Tab。选择后核实际值，菜单打开不代表选择完成。
+- `fill/type` 共用原生输入路径，不支持没有原生输入子控件的 `contenteditable`。定位时已确认这类控件就跳过原生输入；若从 `NOT_INTERACTABLE` 才确认，也别换选择器或命令重试。任务或已有用例允许脚本输入时，仅用 `page execute` 完成该输入并注明来源，后续仍用正式断言；否则将依赖该输入的动作和断言标为 `BLOCKED`（如输入未完成，不去断言刷新回填），继续独立检查。
+- `fill-form targeted/required` 只写显式 field；required 不自动补业务必填。`all` 会清空其他可填字段，仅用于要求重置的任务。
+- 双击用 `--clicks 2`。hover 的浮层可能在 portal，按页面实际结构定位，不局限于触发元素子树。
+- 原生 alert/confirm/prompt 在触发动作上预登记 `--dialog accept|dismiss`，prompt 使用 `--prompt-text`。上传使用实际存在的文件。
 
-## 批量表单
+## 动态输入与断言共用值
+
+需要每次回放生成新值，录制时就使用模板和引用，不把录制字面值带进回放：
 
 ```bash
-e2et page fill-form -s '<sid>' --scope targeted --field '字段=<值>' --intent '<意图>'
+e2et page fill -s '<sid>' 'label=名称' '' --value-template 'e2e-${ts}-${random}' --save-as runValue --intent '填写名称' --group name
+e2et page fill -s '<sid>' 'label=描述' '' --value-ref runValue --intent '填写同一值' --group name
+e2et assert field -s '<sid>' '名称' --value-ref runValue --group name
 ```
 
-| scope | 行为 |
-|---|---|
-| targeted / required | 只写显式 field，其他字段不动；required 不自动识别业务必填 |
-| all | 写显式 field，**清空其他可填字段**；仅在授权重置时用 |
+单引号保留模板给 CLI，不让 shell 展开。模板支持 `${ts}/${rand6}/${random}/${date:YYYY-MM-DD}`；fill/type 的空串是位置占位，引用覆盖实际输入。响应值可用 `capture api '<req>' '<json-path>' --as '<变量>'` 捕获。
 
-单字段可 fill/type，多字段可 fill-form。字段有已知上游依赖时先选择上游，再取新 state 填下游；不要从字段名猜依赖或默认值。
+text/field、api 的 expect、request 的 body/query 支持字面量、value-ref、value-from-action 三选一；api header 仅字面量，assert data 仅 equals。枚举、已有 ID 和查询值不擅加随机后缀。
 
-## 动态值与引用
-
-需要每次回放生成新值时，输入和断言共用 CLI 值来源：
-
-```bash
-e2et page fill -s '<sid>' 'label=字段 A' '' --value-template 'e2e-${ts}-${random}' --save-as runValue --intent '<意图>' --group '<group>'
-e2et page fill -s '<sid>' 'label=字段 B' '' --value-ref runValue --intent '<意图>' --group '<group>'
-e2et assert field -s '<sid>' '字段 A' --value-ref runValue --group '<group>'
-e2et assert field -s '<sid>' '字段 B' --value-ref runValue --group '<group>'
-e2et capture api -s '<sid>' '<req>' '<json-path>' --as newId --group '<group>'
-```
-
-- 模板支持 `${ts}`、`${rand6}`、`${random}`、`${date:YYYY-MM-DD}`；单引号保留 token 给 CLI，不让 shell 展开。
-- value-ref 与 value-template 互斥；引用覆盖输入位置的空串占位，save-as 保存实际值供后续使用。
-- assert text/field、api 的 expect、request 的 body/query 支持字面量、value-ref、value-from-action 三选一。api header 只接受字面量；assert data 只用 equals。
-- 捕获 ID、枚举、搜索已有数据等使用真实值，不随意加唯一后缀。需要按回放现场值派生而 CLI 无能力时说明缺口，不把 Source 旧值当动态结果。
-
-## 操作边界
-
-- page execute 是 JavaScript 诊断能力；本次需要归组时先核对应 commands 已支持 `--group`，报告保留安全代码、返回与错误。脚本结果不冒充正式 assert 或鼠标/键盘路径，仍不可映射到 IR，不删 trace 绕过 UNMAPPED_ACTIONS；已有会话只收尾时不补执行或重开会话。
-- mock 会改变请求来源，须标明模拟；用过 mock add 的会话不能落库。
-- 动作异常按 [tool-issues.md](tool-issues.md) 保留现场；有副作用的动作不因超时或缺响应 body 自动重发。
+`page execute` 的脚本输出不是正式 assert，脚本动作不算原生输入，也不能映射到 IR。mock 改变请求来源，需标明模拟；使用过 mock add 的会话不能落库。

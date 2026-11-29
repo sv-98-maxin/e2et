@@ -164,7 +164,7 @@ e2et commands session start --json
 | `verify`、`land`、`case list`、`case run` | 回放、保存、发现与运行用例 |
 
 [Skill](skills/e2et/SKILL.md) 及详细参考文档当前为中文：
-[入口与身份](skills/e2et/references/setup-auth.md) · [页面操作](skills/e2et/references/operations.md) · [UI 检查](skills/e2et/references/ui-check.md) · [结果与报告](skills/e2et/references/acceptance.md) · [用例与回放](skills/e2et/references/cases.md) · [异常排查](skills/e2et/references/tool-issues.md)。
+[入口与身份](skills/e2et/references/setup-auth.md) · [页面操作](skills/e2et/references/operations.md) · [UI 检查](skills/e2et/references/ui-check.md) · [结果与报告](skills/e2et/references/acceptance.md) · [用例与回放](skills/e2et/references/cases.md)。
 
 ## 从源码开发
 
