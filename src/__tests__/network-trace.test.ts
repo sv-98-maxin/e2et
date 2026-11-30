@@ -179,8 +179,6 @@ describe('NetworkTrace', () => {
     await trace.initialize('__source__');
 
     request(cdp, 'before', 'https://example.test/api/before');
-    // Phase2：生产点（runAction URL 来源守卫）在 beginAction 前已按实际替换事实处理 URL——
-    // 凭证 query 会被整条命令拒绝，能落 trace 的只有无实际替换的 URL；此处模拟生产点已处理后的输入
     const action = trace.beginAction('open', '打开页面', { url: 'https://example.test/next' })!;
     expect(trace.beginAction('open', '并发动作', { url: 'https://example.test/other' })).toBeNull();
     cdp.emit('Network.requestWillBeSent', {

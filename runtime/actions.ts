@@ -20,7 +20,7 @@ import {
   OPTION_ROLES,
   type AxOptionCandidate, type AxOptionNode, type OptionState, type SelectRootState, type KeyboardSnapshot,
 } from './shared/selection.js';
-import { redactUrlWithEvidence } from './shared/url-safety.js';
+import { redactUrl } from './shared/url-safety.js';
 import { ACTION_OUTPUT_KINDS, type InputCommit, type RecordInputCallback } from './shared/types.js';
 import { validateStepInputs } from './shared/step-input.js';
 import { resolveLocator } from './locator.js';
@@ -605,11 +605,7 @@ export async function executeAction(
     case 'open': {
       // 中央守卫保证 step.value 存在（open 必需 Value，不回退 args.url 槽）
       const url = resolveValue(step.value!);
-      // URL 守卫（已审合同）：一次 resolve 后按实际替换事实判定，真改写即固定错误码，
-      // 在任何 URL 日志/goto 前失败；非改写继续用原串，返回同一 resolvedValue
-      const evidence = redactUrlWithEvidence(url);
-      if (evidence.redacted) throw new Error(AUTH_DATA_NOT_REPLAYABLE);
-      console.log(`⏳ 打开页面: ${url}`);
+      console.log(`⏳ 打开页面: ${redactUrl(url)}`);
       await page.goto(url, { waitUntil: 'domcontentloaded' });
       return { resolvedValue: url };
     }
@@ -895,26 +891,19 @@ export async function executeAction(
       if (!target) throw new Error('NOT_FOUND: 没有符合选择条件的存活非 active tab');
       await reqTracker.attach(target);
       const url = target.url();
-      if (redactUrlWithEvidence(url).redacted) throw new Error(AUTH_DATA_NOT_REPLAYABLE);
       console.log(`⏳ 切换到 tab[${pages.indexOf(target)}]`);
       return { page: target, outputValue: url };
     }
     case 'back': {
       console.log(`🖱️ 后退`);
       await page.goBack();
-      // §8：动作成功结束时读实际当前 URL；含认证来源字段（实际被改写）拒绝，不返回原 URL
       const url = page.url();
-      const evidence = redactUrlWithEvidence(url);
-      if (evidence.redacted) throw new Error(AUTH_DATA_NOT_REPLAYABLE);
       return { outputValue: url };
     }
     case 'refresh': {
       console.log(`🖱️ 刷新`);
       await page.reload();
-      // §8：动作成功结束时读实际当前 URL；含认证来源字段拒绝
       const url = page.url();
-      const evidence = redactUrlWithEvidence(url);
-      if (evidence.redacted) throw new Error(AUTH_DATA_NOT_REPLAYABLE);
       return { outputValue: url };
     }
     default: {

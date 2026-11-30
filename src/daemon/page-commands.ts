@@ -18,9 +18,8 @@ import { FrameUnavailableError } from '../browser/frame-view.js';
 import { isValidDotPath, readPageIdentity } from '../browser/page-data.js';
 import { inspectUi } from '../browser/assert.js';
 import { selectConsoleEntries } from '../shared/console.js';
-import { redactText, redactUrl, redactUrlWithEvidence, ensurePrivateDir, scrubValue } from './trace.js';
+import { redactText, redactUrl, ensurePrivateDir, scrubValue } from './trace.js';
 import { e2etRoot } from './session-meta.js';
-import { AUTH_DATA_NOT_REPLAYABLE } from '../shared/element-value.js';
 import type { DaemonRequest, DaemonResponse } from './protocol.js';
 import type { LifecycleSnapshot } from './session-types.js';
 import type { PageContext } from './page-context.js';
@@ -486,12 +485,11 @@ export class PageCommands {
           }
           const switched = page.setActivePageWs(resolved.targetId);
           if (!switched) throw new Error('目标 tab 不可操作（已关闭或未 ready）');
-          const urlEvidence = redactUrlWithEvidence(await page.activeCdp()!.evaluate<string>('location.href'));
-          if (urlEvidence.redacted) throw new Error(AUTH_DATA_NOT_REPLAYABLE);
+          const url = await page.activeCdp()!.evaluate<string>('location.href');
           return {
-            output_value: urlEvidence.value,
-            resolved_tab: { target_id: resolved.targetId, url: urlEvidence.value, resolved_index: resolved.resolvedIndex, ...(fromTargetId ? { from_target_id: fromTargetId } : {}) },
-            switched_to: urlEvidence.value,
+            output_value: url,
+            resolved_tab: { target_id: resolved.targetId, url, resolved_index: resolved.resolvedIndex, ...(fromTargetId ? { from_target_id: fromTargetId } : {}) },
+            switched_to: url,
             target_id: resolved.targetId,
             resolved_index: resolved.resolvedIndex,
             from_target_id: fromTargetId,
@@ -504,16 +502,12 @@ export class PageCommands {
         return runner.run(req, 'back', onWaitStarted, async ({ cdp }) => {
           await backHistory(cdp);
           const url = await cdp.evaluate<string>('location.href');
-          const evidence = redactUrlWithEvidence(url);
-          if (evidence.redacted) throw new Error(AUTH_DATA_NOT_REPLAYABLE);
           return { switched_to: url, output_value: url };
         });
       case 'page.refresh':
         return runner.run(req, 'refresh', onWaitStarted, async ({ cdp }) => {
           await refreshPage(cdp);
           const url = await cdp.evaluate<string>('location.href');
-          const evidence = redactUrlWithEvidence(url);
-          if (evidence.redacted) throw new Error(AUTH_DATA_NOT_REPLAYABLE);
           return { output_value: url };
         });
       case 'page.choose': {

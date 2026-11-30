@@ -250,6 +250,28 @@ describe('公共参数（阶段 2.3 第三批）', () => {
     return { socket, done };
   }
 
+  it.each(['back', 'refresh'])('%s 正常返回业务 session URL，记录仍脱敏', async (kind) => {
+    const id = 'navigation-' + kind;
+    const cdp = new CommonCdp();
+    const url = 'https://example.test/page?AiPublishSessionId=business-session';
+    cdp.locationHref = url;
+    const { socket, done } = await boot(cdp, id);
+    const client = await DaemonClient.connect(socket);
+    try {
+      const result = await client.request('page.' + kind, { intent: '导航', save_as: 'pageUrl' }) as any;
+      expect(result.output_value).toBe(url);
+      expect(result.saved).toEqual({ name: 'pageUrl', value: url });
+      expect(cdp.calls.some(call => call.method === (kind === 'back' ? 'Page.navigateToHistoryEntry' : 'Page.reload'))).toBe(true);
+    } finally {
+      await client.request('stop', {});
+      client.close();
+      await done;
+    }
+    const event = readTraceEvents(id).find(item => item.t === 'action')!;
+    expect(event).toMatchObject({ result: { ok: true }, replayable: false });
+    expect(JSON.stringify(event)).not.toContain('business-session');
+  }, 15000);
+
   // ── --wait-api ──
 
   it('--wait-api 命中 path → settled_by 含 request + ms', async () => {

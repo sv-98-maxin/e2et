@@ -22,7 +22,7 @@ class DaemonCdp {
   private resolveNavigate: (() => void) | null = null;
   private started: (() => void) | null = null;
   readonly navigateStarted = new Promise<void>((resolve) => { this.started = resolve; });
-  private targetUrl = 'about:blank';
+  targetUrl = 'about:blank';
 
   constructor(private readonly options: { deferResponseBody?: boolean; failPageEnable?: boolean } = {}) {}
 
@@ -100,6 +100,38 @@ describe('daemon page.open trace 集成', () => {
     fs.rmSync(home, { recursive: true, force: true });
   });
 
+  it.each([
+    'https://example.test/next?AiPublishSessionId=business-session&getPublishViewFromAI=true',
+    'https://example.test/next?token=url-secret',
+    'https://user:password@example.test/next#token=hash-secret',
+  ])('page.open 原样导航，trace 脱敏只影响回放事实：%s', async (url) => {
+    const id = 'daemon-url-navigation';
+    const socket = resolveSocketPath(id);
+    const cdp = new DaemonCdp();
+    const done = runDaemon(id, {
+      env: 'pre', socketPath: socket, exitOnStop: false,
+      browserBootstrap: async () => ({ tabId: 'tab', session: cdp as any, endpoint: 'http://127.0.0.1:0' }),
+    });
+    const deadline = Date.now() + 5000;
+    while (!(await DaemonClient.ping(socket, 100)) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
+    const client = await DaemonClient.connect(socket);
+    try {
+      const open = client.request('page.open', { url, intent: '打开页面', save_as: 'pageUrl' });
+      await Promise.race([cdp.navigateStarted, open]);
+      expect(cdp.targetUrl).toBe(url);
+      cdp.releaseNavigation();
+      await expect(open).resolves.toMatchObject({ resolved_value: url, saved: { name: 'pageUrl', value: url } });
+    } finally {
+      await client.request('stop', {});
+      client.close();
+      await done;
+    }
+    const events = readTraceEvents(id);
+    expect(events.find(event => event.t === 'action')).toMatchObject({ result: { ok: true }, replayable: false });
+    const stored = fs.readFileSync(path.join(traceDir(id), 'trace.jsonl'), 'utf8');
+    for (const secret of ['business-session', 'url-secret', 'user:password', 'hash-secret']) expect(stored).not.toContain(secret);
+  }, 15000);
+
   it('ready 前启用监听；page.open 写 action/navigation/request；并发 open 返回 BUSY', async () => {
     const id = 'daemon-trace';
     const socket = resolveSocketPath(id);
@@ -115,8 +147,6 @@ describe('daemon page.open trace 集成', () => {
     const first = await DaemonClient.connect(socket);
     const second = await DaemonClient.connect(socket);
     const open = first.request('page.open', {
-      // Phase2 URL 来源守卫：query 含 token 会被整条命令拒绝（AUTH_DATA_NOT_REPLAYABLE），
-      // 能落 trace 的只有无实际替换的 URL；本测试聚焦 trace 集成，用普通业务 query
       url: 'https://example.test/next?ref=normal', intent: '打开页面',
     }, { requestTimeoutMs: 5000 });
     await cdp.navigateStarted;

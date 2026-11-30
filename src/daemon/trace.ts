@@ -9,6 +9,7 @@ export const TRACE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 const STRUCTURAL_KEYS = new Set(['session_id', 'cdp_request_id']);
 const URL_HEADER_KEYS = new Set(['location', 'referer', 'referrer']);
+const NAVIGATION_VALUE_KEYS = new Set(['args', 'value', 'resolved_value', 'output_value', 'saved_value', 'resolved_tab', 'settled_by']);
 const NO_FOLLOW = (fs.constants as unknown as Record<string, number>).O_NOFOLLOW ?? 0;
 
 // Phase2：纯字符串 URL/文本来源安全规则唯一源在 shared/url-safety.ts；本模块仅转发/调用，
@@ -116,10 +117,19 @@ export function appendTraceEvent(id: string, event: Record<string, unknown>): vo
 function projectTraceEvent(event: Record<string, unknown>): Record<string, unknown> {
   const t = String(event.t ?? '');
   const contractKeys: ReadonlySet<string> = CONTRACT_KEYS_BY_TYPE[t] ?? EMPTY_SET;
+  const navigation = t === 'action' && ['open', 'back', 'refresh', 'switch_tab'].includes(String(event.kind));
+  let navigationRedacted = false;
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(event)) {
-    out[key] = contractKeys.has(key) ? value : scrubValue(value, key);
+    if (navigation && NAVIGATION_VALUE_KEYS.has(key)) {
+      out[key] = scrubValue(value, key);
+      if (JSON.stringify(out[key]) !== JSON.stringify(value)) navigationRedacted = true;
+    } else {
+      out[key] = contractKeys.has(key) ? value : scrubValue(value, key);
+    }
   }
+  // 导航按原 URL 执行；记录被改写时只标明无法无损回放。
+  if (navigationRedacted) out.replayable = false;
   return out;
 }
 const EMPTY_SET = new Set<string>();

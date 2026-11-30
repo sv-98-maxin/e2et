@@ -21,7 +21,7 @@ import { InvalidRefError } from '../browser/assert.js';
 import { TargetNotFoundError } from '../browser/interactions.js';
 import { CdpReadError } from '../browser/page-state.js';
 import { NetworkTrace, WaitApiFailure, type ActionValue, type SettledBy, type WaitSpec, type TraceAction } from './network-trace.js';
-import { appendTraceEvent, ensurePrivateDir, redactText, redactUrlWithEvidence, storeTraceFile } from './trace.js';
+import { appendTraceEvent, ensurePrivateDir, redactText, storeTraceFile } from './trace.js';
 import { e2etRoot } from './session-meta.js';
 import { parseWaitTimeoutMs, DEFAULT_WAIT_TIMEOUT_MS, DEFAULT_REQUEST_TIMEOUT_MS } from '../wait-timeout.js';
 import { isValidTemplate, renderTemplate } from '../value-template.js';
@@ -245,13 +245,6 @@ export class ActionRunner {
     }
     const resolved = this.resolveValueSlot(req, kind, args, valueRef, valueTemplate);
     if ('response' in resolved) return { ok: false, response: resolved.response };
-    if (kind === 'open' && resolved.value !== undefined) {
-      const urlEvidence = redactUrlWithEvidence(resolved.value);
-      if (urlEvidence.redacted) {
-        return { ok: false, response: this.fail(req, AUTH_DATA_NOT_REPLAYABLE, 'URL 含认证来源字段（userinfo/query/hash 实际被改写），拒绝执行', '去掉凭证后重试') };
-      }
-      args.url = urlEvidence.value;
-    }
     const frame = await this.resolveFrame(req, cdp, frameDesc, targetSpec);
     if ('response' in frame) return { ok: false, response: frame.response };
     const bindings = await prepareWaitBindings(this.waitDeps(), waitSpecEarly, kind, frame.actionCdp, declaredBudget);
@@ -544,14 +537,13 @@ export class ActionRunner {
     const args = plan.args;
     requestContext.getStore()?.signal.throwIfAborted();
     if (kind === 'switch_tab') {
-      const urlEvidence = redactUrlWithEvidence(await this.deps.page.activeCdp()!.evaluate<string>('location.href'));
+      const url = await this.deps.page.activeCdp()!.evaluate<string>('location.href');
       requestContext.getStore()?.signal.throwIfAborted();
-      if (urlEvidence.redacted) throw new Error(AUTH_DATA_NOT_REPLAYABLE);
-      execOutputValue = urlEvidence.value;
-      execRes.output_value = urlEvidence.value;
-      execRes.switched_to = urlEvidence.value;
-      (execRes.resolved_tab as { url: string }).url = urlEvidence.value;
-      args.resolved_url = urlEvidence.value;
+      execOutputValue = url;
+      execRes.output_value = url;
+      execRes.switched_to = url;
+      (execRes.resolved_tab as { url: string }).url = url;
+      args.resolved_url = url;
       execRes.tabs = this.deps.page.tabsDigest();
       for (const pending of dialogPolicy.pending) await pending;
       if (dialogPolicy.handlingFailed) throw new Error('DIALOG_HANDLING_FAILED');
@@ -642,7 +634,7 @@ export class ActionRunner {
         action.value = { raw: '[REDACTED]', origin: action.value.origin, ...(action.value.template !== undefined ? { template: '[REDACTED]' } : {}), ...(action.value.ref !== undefined ? { ref: action.value.ref } : {}) };
       }
       action.replayable = false;
-      const authError = { code: AUTH_DATA_NOT_REPLAYABLE, message: kind === 'switch_tab' ? '目标页 URL 含认证来源字段，拒绝发布输出' : '目标为凭证通道（密码控件），拒绝写入', hint: kind === 'switch_tab' ? '去掉 URL 凭证后重试' : '不要对密码控件录制输入' };
+      const authError = { code: AUTH_DATA_NOT_REPLAYABLE, message: '目标为凭证通道（密码控件），拒绝写入', hint: '不要对密码控件录制输入' };
       action.error = authError;
       nt.finishAction(action, false, { error: authError });
       return { id: req.id, ok: false, error: { ...authError } } as DaemonResponse;

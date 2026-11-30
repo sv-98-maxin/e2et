@@ -84,9 +84,10 @@ describe('daemon 多 target 真实 switch + 跨页 ref', () => {
     fs.rmSync(home, { recursive: true, force: true });
   });
 
-  it('真实 switch-tab 切 popup 再切回 source；旧源 ref 在子页拒绝、切回后新 ref 可用', async () => {
+  it('真实 switch-tab 接受业务 session URL；跨页 ref 仍失效', async () => {
+    const popupUrl = 'https://example.test/popup?AiPublishSessionId=business-session';
     const srcCdp = new PageCdp('https://example.test/source', 100);
-    const popCdp = new PageCdp('https://example.test/popup', 200);
+    const popCdp = new PageCdp(popupUrl, 200);
     const owner = new FakeOwner();
     // CdpSession.connect 按 targetId 路由：src → srcCdp，popup → popCdp
     vi.spyOn(CdpSession, 'connect').mockImplementation(async (tabId: string) => {
@@ -113,13 +114,14 @@ describe('daemon 多 target 真实 switch + 跨页 ref', () => {
       expect(st.tabs).toHaveLength(1);
       const srcRef = st.elements[0].index;
       // 模拟 popup attachedToTarget（post-arm，新 target，waiting=true）
-      owner.emit('Target.attachedToTarget', { targetInfo: { targetId: 'popup', type: 'page', url: 'https://example.test/popup', openerId: 'src' }, sessionId: 'pop-child', waitingForDebugger: true });
+      owner.emit('Target.attachedToTarget', { targetInfo: { targetId: 'popup', type: 'page', url: popupUrl, openerId: 'src' }, sessionId: 'pop-child', waitingForDebugger: true });
       // 等 popup 接管 + resume
       await new Promise((r) => setTimeout(r, 150));
       // 真 switch-tab 到 popup（按 url_contains）
-      const sw = await client.request('page.switch-tab', { url_contains: '/popup', intent: '切到 popup' }) as any;
+      const sw = await client.request('page.switch-tab', { url_contains: '/popup', intent: '切到 popup', save_as: 'popupUrl' }) as any;
       expect(sw.target_id).toBe('popup');
-      expect(sw.switched_to).toContain('/popup');
+      expect(sw.switched_to).toBe(popupUrl);
+      expect(sw.saved).toEqual({ name: 'popupUrl', value: popupUrl });
       expect(sw.from_target_id).toBe('src');
       // 旧源 ref 在 popup 拒绝（跨页 ref 失效）
       await expect(client.request('page.click', { target: '[' + srcRef + ']', intent: '旧源 ref 点子页按钮', snapshot_change_count: st.change_count }))
@@ -138,6 +140,10 @@ describe('daemon 多 target 真实 switch + 跨页 ref', () => {
       client?.close();
       try { await done; } catch {}
     }
+    const stored = fs.readFileSync(path.join(traceDir(id), 'trace.jsonl'), 'utf8');
+    expect(stored).not.toContain('business-session');
+    expect(stored.trim().split('\n').map(line => JSON.parse(line)).find(event => event.kind === 'switch_tab'))
+      .toMatchObject({ result: { ok: true }, replayable: false });
   }, 20000);
 
   it('关闭 active popup → 回到存活 source，可继续操作', async () => {

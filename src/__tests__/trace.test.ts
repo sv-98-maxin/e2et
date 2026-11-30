@@ -22,6 +22,29 @@ describe('trace 安全存储', () => {
     fs.rmSync(home, { recursive: true, force: true });
   });
 
+  it.each(['open', 'back', 'refresh', 'switch_tab'])('%s 的 URL 只在记录出口脱敏，执行事实不改写', (kind) => {
+    const url = 'https://user:password@example.test/page?token=url-secret#token=hash-secret';
+    const event = {
+      t: 'action', id: 'a1', kind, replayable: true, result: { ok: true },
+      args: { url, resolved_url: url }, value: { raw: url, origin: 'literal' },
+      resolved_value: url, output_value: url, saved_value: url,
+      resolved_tab: { target_id: 'tab1', url, resolved_index: 0 },
+    };
+    appendTraceEvent('navigation', event);
+    const stored = fs.readFileSync(path.join(traceDir('navigation'), 'trace.jsonl'), 'utf8');
+    for (const secret of ['user:password', 'url-secret', 'hash-secret']) expect(stored).not.toContain(secret);
+    expect(JSON.parse(stored)).toMatchObject({ id: 'a1', kind, result: { ok: true }, replayable: false });
+    expect(event.value.raw).toBe(url);
+    expect(event.replayable).toBe(true);
+  });
+
+  it('普通导航保留完整 URL 和可回放事实', () => {
+    const url = 'https://example.test/page?&ref=a%20b#business';
+    const event = { t: 'action', id: 'a1', kind: 'open', replayable: true, args: { url }, value: { raw: url, origin: 'literal' } };
+    appendTraceEvent('navigation', event);
+    expect(JSON.parse(fs.readFileSync(path.join(traceDir('navigation'), 'trace.jsonl'), 'utf8'))).toEqual(event);
+  });
+
   it('URL/header/JSON/form/text 全脱敏，blob 去重且权限收紧，未知二进制不落盘', () => {
     const id = 'secret-session';
     const secrets = [

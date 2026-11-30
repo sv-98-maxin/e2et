@@ -97,6 +97,43 @@ describe('actions', () => {
     expect(page.goto).toHaveBeenCalledWith('https://val.com', { waitUntil: 'domcontentloaded' });
   });
 
+  it.each([
+    'https://example.com/?AiPublishSessionId=business-session&getPublishViewFromAI=true',
+    'https://example.com/?token=url-secret&ref=normal',
+    'https://user:password@example.com/page',
+    'https://example.com/page#token=hash-secret',
+  ])('open 原样访问 URL，日志仍脱敏：%s', async (url) => {
+    const page = mockPage();
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const result = await executeAction(page, mockContext(), {
+        id: 's1', intent: '打开', action: 'open', trace_ref: 'a1', value: { literal: url },
+      }, createValueContext(), new RequestTracker(), '/tmp', undefined, recordInput);
+      expect(page.goto).toHaveBeenCalledWith(url, { waitUntil: 'domcontentloaded' });
+      expect(result.resolvedValue).toBe(url);
+      for (const secret of ['business-session', 'url-secret', 'user:password', 'hash-secret']) {
+        expect(JSON.stringify(log.mock.calls)).not.toContain(secret);
+      }
+    } finally { log.mockRestore(); }
+  });
+
+  it.each(['back', 'refresh', 'switch_tab'] as const)('%s 接受带业务 session 的 URL 输出', async (action) => {
+    const url = 'https://example.com/?AiPublishSessionId=business-session';
+    const page = mockPage();
+    page.url.mockReturnValue(url);
+    const tracker = new RequestTracker();
+    vi.spyOn(tracker, 'ownedPages').mockResolvedValue([page]);
+    vi.spyOn(tracker, 'attach').mockResolvedValue(undefined);
+    const result = await executeAction(page, mockContext(), {
+      id: 's1', intent: '导航', action, trace_ref: 'a1',
+      ...(action === 'switch_tab' ? { args: { index: 0 } } : {}),
+    }, createValueContext(), tracker, '/tmp', undefined, recordInput);
+    expect(result.outputValue).toBe(url);
+    if (action === 'back') expect(page.goBack).toHaveBeenCalledOnce();
+    if (action === 'refresh') expect(page.reload).toHaveBeenCalledOnce();
+    if (action === 'switch_tab') expect(result.page).toBe(page);
+  });
+
   it('click calls locator.click', async () => {
     const page = mockPage();
     const step: Step = {
