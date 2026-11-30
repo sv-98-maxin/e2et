@@ -8,7 +8,7 @@ import { resolveViewport } from '../shared/viewport.js';
 
 const NO_FOLLOW = fs.constants.O_NOFOLLOW ?? 0;
 const FLOW_FRAME_MAX_BYTES = 2 * 1024 * 1024;
-const FLOW_MAX_FRAMES = 1800;
+const FLOW_MAX_FRAMES = Math.max(1, parseInt(process.env.E2ET_FLOW_MAX_FRAMES ?? '5400', 10) || 5400);
 
 /** 全页截图会临时缩放渲染表面，screencast 随之发出缩水帧；只有 JPEG 头里的真实尺寸可信。 */
 function jpegSize(bytes: Buffer): { width: number; height: number } | undefined {
@@ -34,6 +34,8 @@ export interface FlowManifest {
   startedAt: number;
   endedAt: number;
   frames: FlowFrame[];
+  truncated?: boolean;
+  droppedFrameCount?: number;
 }
 
 /** 采集会话全流程 JPEG 帧；只供报告回放，不参与动作判定。 */
@@ -141,11 +143,15 @@ export class FlowRecorder {
           this.frames.push({ file, t: Math.round(timestamp) });
         }
       } catch { /* 单帧失败不能中断业务动作 */ }
+    } else if (data) {
+      this.droppedFrameCount++;
     }
     if (frameSession !== undefined) {
       void cdp.send('Page.screencastFrameAck', { sessionId: frameSession }).catch(() => {});
     }
   }
+
+  private droppedFrameCount = 0;
 
   async stop(): Promise<void> {
     if (this.stopped) return;
@@ -154,15 +160,33 @@ export class FlowRecorder {
     if (!this.running) return;
     this.running = false;
     const cdp = this.cdp;
-    this.cleanup();
     if (cdp) {
       try { await cdp.send('Page.stopScreencast'); } catch { /* 页面可能已关闭 */ }
+      // 先截终态帧（viewport 租约还在），再 cleanup 释放
+      try {
+        const result = await cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 70 });
+        if (typeof result.data === 'string' && result.data) {
+          const bytes = Buffer.from(result.data, 'base64');
+          const viewport = resolveViewport(this.env);
+          const size = jpegSize(bytes);
+          if (bytes.length <= FLOW_FRAME_MAX_BYTES && size && size.width === viewport.width && size.height === viewport.height) {
+            const file = `frame_${String(++this.frameNumber).padStart(6, '0')}.jpg`;
+            const target = path.join(this.dir, file);
+            const fd = fs.openSync(target, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | NO_FOLLOW, 0o600);
+            try { fs.writeFileSync(fd, bytes); } finally { fs.closeSync(fd); }
+            if (this.frames.length >= FLOW_MAX_FRAMES) { this.frames.shift(); this.droppedFrameCount++; }
+            this.frames.push({ file, t: Date.now() });
+          }
+        }
+      } catch { /* 终态帧失败不影响主流程 */ }
     }
+    this.cleanup();
     if (!this.frames.length) return;
     const manifest: FlowManifest = {
       startedAt: this.startedAt,
       endedAt: Date.now(),
       frames: this.frames,
+      ...(this.droppedFrameCount > 0 ? { truncated: true, droppedFrameCount: this.droppedFrameCount } : {}),
     };
     try {
       const target = path.join(this.dir, 'manifest.json');

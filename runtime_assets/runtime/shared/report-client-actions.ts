@@ -218,6 +218,7 @@ export const reportClientActions = String.raw`
     const stage = node('div', 'replay-stage'); stage.append(replayImage);
     const controls = node('div', 'replay-controls row'); controls.append(replayButton, replayRange, replayTime, speed);
     const body = node('div', 'replay'); body.append(stage, controls);
+    if (data.cases[currentCase]?.flow?.truncated) body.append(node('p', 'hint', '回放不完整：录制达到帧数上限。'));
     openDialog('全流程回放 · ' + caseName(data.cases[currentCase]), body);
     startReplay();
   }

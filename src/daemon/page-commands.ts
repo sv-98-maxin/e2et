@@ -281,7 +281,8 @@ export class PageCommands {
     if (!intent) return this.fail(req, 'BAD_REQUEST', '缺 intent');
     const awaitPromise = req.params?.await_promise === true;
     const group = typeof req.params?.group === 'string' && req.params.group ? req.params.group : undefined;
-    const action = nt.beginAction('execute', intent, { expression, await_promise: awaitPromise }, { ...(group ? { group } : {}) });
+    const observe = req.params?.observe === true;
+    const action = nt.beginAction('execute', intent, { expression, await_promise: awaitPromise }, { ...(group ? { group } : {}), ...(observe ? { observe } : {}) });
     if (!action) return this.fail(req, 'BUSY', '已有 action 正在执行');
     try {
       const result = await cdp.send<{
@@ -318,7 +319,7 @@ export class PageCommands {
         return this.fail(req, 'EXEC_ERROR', message);
       }
       const truncated = truncateResult(remoteObj.value);
-      const shot = await this.saveScreenshot(cdp);
+      const shot = observe ? { startedAt: Date.now(), endedAt: Date.now() } : await this.saveScreenshot(cdp);
       requestContext.getStore()?.signal.throwIfAborted();
       const trace = nt.finishAction(action, true, { execute_result: truncated, screenshot_started_at: shot.startedAt, screenshot_ended_at: shot.endedAt,
         ...(shot.path ? { screenshot_path: shot.path } : {}), ...(shot.error ? { screenshot_error: shot.error } : {}) });

@@ -27,6 +27,7 @@ export function readReportFlow(sid: string, env: NodeJS.ProcessEnv, linkedPath: 
     const raw = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as {
       startedAt?: unknown; endedAt?: unknown;
       frames?: Array<{ file?: unknown; t?: unknown }>;
+      truncated?: unknown; droppedFrameCount?: unknown;
     };
     const startedAt = typeof raw.startedAt === 'number' && Number.isFinite(raw.startedAt) ? raw.startedAt : undefined;
     const endedAt = typeof raw.endedAt === 'number' && Number.isFinite(raw.endedAt) ? raw.endedAt : undefined;
@@ -36,7 +37,9 @@ export function readReportFlow(sid: string, env: NodeJS.ProcessEnv, linkedPath: 
       const src = encodeFlowFrame(path.join(flowDir, frame.file));
       return src ? [{ src, startedAt: frame.t, label: '全流程帧 ' + (index + 1) }] : [];
     });
-    return frames.length ? { startedAt, endedAt, frames } : undefined;
+    const truncated = raw.truncated === true;
+    const droppedFrameCount = typeof raw.droppedFrameCount === 'number' ? raw.droppedFrameCount : undefined;
+    return frames.length ? { startedAt, endedAt, frames, ...(truncated ? { truncated: true, ...(droppedFrameCount ? { droppedFrameCount } : {}) } : {}) } : undefined;
   } catch {
     return undefined;
   }

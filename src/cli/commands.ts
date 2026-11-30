@@ -137,6 +137,7 @@ const COMMAND_TABLE: CommandDef[] = [
       { name: '--intent', kind: 'string', required: true, description: '本步骤意图（步骤名）' },
       { name: '--await-promise', kind: 'flag', description: '等待 Promise resolve（默认关闭，传 --await-promise 开启）' },
       { name: '--group', kind: 'string', description: '显式场景标签，脚本操作完整保留在执行时间线' },
+      { name: '--observe', kind: 'flag', description: '只读观测模式：跳过自动截图，减少 I/O 和报告体积' },
     ],
   },
   {

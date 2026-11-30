@@ -90,6 +90,7 @@ async function pageExecute(d: Deps, argv: string[]): Promise<number> {
     intent: values['--intent'],
     await_promise: values['--await-promise'] === 'true',
     ...(values['--group'] !== undefined ? { group: values['--group'] } : {}),
+    ...(values['--observe'] ? { observe: true } : {}),
   });
 }
 

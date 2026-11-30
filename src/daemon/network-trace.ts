@@ -111,6 +111,8 @@ export interface TraceAction {
   dialog?: { accept: boolean; prompt_text?: string };
   /** --group：步骤分组标签，报告按此折叠 */
   group?: string;
+  /** --observe：只读观测动作，跳过自动截图 */
+  observe?: boolean;
   /** F2：本动作可回放事实（来源改写 → false）。beginAction 构造时显式写 extra?.replayable ?? true；
   *  finishAction 只传递不重新判断；失败路径可置 false，不能凭 ok 清除。 */
   replayable: boolean;
@@ -466,6 +468,7 @@ export class NetworkTrace {
       dialog?: { accept: boolean; prompt_text?: string };
       group?: string;
       replayable?: boolean;
+      observe?: boolean;
     },
   ): TraceAction | null {
     if (this.activeAction) return null;
@@ -486,6 +489,7 @@ export class NetworkTrace {
       ...(extra?.frame ? { frame: extra.frame } : {}),
       ...(extra?.dialog ? { dialog: extra.dialog } : {}),
       ...(extra?.group ? { group: extra.group } : {}),
+      ...(extra?.observe ? { observe: extra.observe } : {}),
     };
     this.activeAction = action;
     return action;
@@ -527,6 +531,7 @@ export class NetworkTrace {
       ...(action.frame ? { frame: action.frame } : {}),
       ...(action.creates ? { creates: action.creates } : {}),
       ...(action.group ? { group: action.group } : {}),
+      ...(action.observe ? { observe: action.observe } : {}),
       ...(extra?.screenshot_path ? { screenshot_path: extra.screenshot_path } : {}),
       ...(extra?.screenshot_error ? { screenshot_error: extra.screenshot_error } : {}),
       ...(extra?.screenshot_started_at !== undefined ? { screenshot_started_at: extra.screenshot_started_at } : {}),

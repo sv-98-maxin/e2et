@@ -140,6 +140,8 @@ export interface ReportFlow {
   startedAt: number;
   endedAt: number;
   frames: ReportFlowFrame[];
+  truncated?: boolean;
+  droppedFrameCount?: number;
 }
 
 export interface ReportRun {

@@ -31,6 +31,7 @@ export function displayData(data: ReportData): ReportData {
           startedAt: frame.startedAt,
           ...(frame.label ? { label: frame.label } : {}),
         })),
+        ...(testCase.flow.truncated ? { truncated: true, ...(testCase.flow.droppedFrameCount != null ? { droppedFrameCount: testCase.flow.droppedFrameCount } : {}) } : {}),
       },
       events: testCase.events?.map(event => {
         const keys = ['intent', 'target', 'args', 'input', 'valueSource', 'expect', 'resolvedExpected',
