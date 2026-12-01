@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.4.0
+
+- Reduce the public command catalog from 58 to 50 commands. Input modes, selection modes, visibility checks, compilation, verification, and saving now use fewer explicit entrypoints; retired commands are rejected rather than silently aliased.
+- Make `ir check` validate the linked recording's complete evidence and technical replayability together. `verify` always replays unless `--compile-only` is selected; `--save` atomically saves a successful replay, and `--force` requires `--save`.
+- Make `page fill-form` write only repeated, explicit `--field 'name=value'` inputs. Check all requested fields before the first write, preserve their real DOM order, and record both initial and actual write locators. Remove `--scope`, `--skip`, and the legacy `date` action; recordings without form preflight evidence or with `date` steps require a new recording.
+- Focus reports on an acceptance checklist with expectation, actual result, and outcome side by side. Keep field comparisons, screenshots, and raw records in the selected check's evidence panel; put execution details in the replay view. Improve case navigation, readable style checks, scope summaries, light/dark themes, screenshot previews, replay speed, and fullscreen controls.
+- Isolate screenshots from screencast recording, serialize concurrent captures, restore recording after failures or cancellation, and keep a terminal frame. Raise the default flow limit from 1800 to 5400 frames, allow `E2ET_FLOW_MAX_FRAMES`, and show when a recording is truncated. `page execute --observe` skips its automatic screenshot.
+- Allow navigation with the original URL while redacting recorded evidence. Mark navigation records that were changed by redaction as non-replayable instead of blocking the page operation.
+- Publish the single `runtime` source directly and share its `shared` code with the CLI through a source-directory symlink. Remove tracked runtime/shared copies and their synchronization script; keep each replay's runtime snapshot and byte-integrity checks. Package verification checks the source, tarball, installation, and replay snapshot.
+- Streamline the companion Skill around the requested task, remove the separate troubleshooting reference, and align README/Skill examples with the current command catalog.
+- Add a live report preview to the README, hosted on GitHub Pages from a real local-fixture replay report.
+
+### Command migration
+
+| Before | Now |
+| --- | --- |
+| `page type` | `page fill --mode type` |
+| `page choose` | `page select --add` |
+| `assert visible` / `assert absent` | `assert visibility --expect visible` / `--expect hidden` |
+| `assert toast` | `assert text --scope toast` |
+| `auth status` | `doctor` |
+| `judge` | `ir check` |
+| `land` | `verify --save` |
+| `render` | `verify --compile-only` |
+| `verify --skip-test` | `verify --compile-only` for compilation; plain `verify` for a real replay |
+
 ## 0.3.0
 
 - Rebuild the acceptance report around a flat execution-step stream: every step carries its own result, checks, and screenshots, with a sticky summary header and a case list beside the case detail.

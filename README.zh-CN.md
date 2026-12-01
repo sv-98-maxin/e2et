@@ -9,6 +9,8 @@ e2et 是用于执行明确检查并保留证据的浏览器测试 CLI。可以�
 - 生成原生 HTML/JSON 会话报告，或汇总已有原生会话报告。
 - 将真实交互录制为 trace，构建 IR（测试的中间表示），保存并回放本地 Playwright 用例。
 
+[在线预览测试报告](https://sv-98-maxin.github.io/e2et/report/)：这是一份本地测试夹具的真实回放报告，可以直接查看断言对照和截图证据。
+
 ## Agent、Skill 与 CLI
 
 - **Agent**：把目标、预期、身份和授权范围转成动作与断言，解读返回的证据。
@@ -136,7 +138,7 @@ e2et case run example-domain --auth imported --browser managed --auth-state "$au
 
 报告的 `sessionId` 标识本次回放 run，`cases[].recording.session_id` 标识录制时的 Source 会话。本次工具版本、CLI/runtime SHA、浏览器与身份位于 `cases[].run`。`runtime-environment` 附件是启动快照，status 初始为 `BLOCKED`；最终状态以 `facts_json` 和 Playwright 的最后结果为准。
 
-不带 `--save` 的 `verify` 用于候选试跑，每次真实回放且不保存。已获保存授权时只执行一次 `verify --save`；只有明确需要第二次真实回放时才另跑试跑。`render` 只重编译 IR，不需要 trace；`data.status=compiled` 与 `data.replay=not_run` **不是回放证据**。`case run` 执行已保存测试的原字节，不从原 trace 重新构建。
+不带 `--save` 的 `verify` 用于候选试跑，每次真实回放且不保存。已获保存授权时只执行一次 `verify --save`；只有明确需要第二次真实回放时才另跑试跑。`verify --compile-only` 只重编译 IR，不需要 trace；`data.status=compiled` 与 `data.replay=not_run` **不是回放证据**。`case run` 执行已保存测试的原字节，不从原 trace 重新构建。
 
 ## 路径、身份与安全边界
 
@@ -167,7 +169,7 @@ e2et commands session start --json
 | `session`、`page` | 会话生命周期、页面观察与操作 |
 | `assert`、`capture`、`mock` | 正式断言、取值与显式模拟响应 |
 | `report`、`report merge` | Source 报告与已有原生会话报告汇总 |
-| `ir build`、`ir check`、`render` | trace 转 IR、完整证据诊断与编译 |
+| `ir build`、`ir check`、`verify --compile-only` | trace 转 IR、完整证据诊断与编译 |
 | `verify [--save [--force]]`、`case list`、`case run` | 回放、按需保存、发现与运行用例 |
 
 [Skill](skills/e2et/SKILL.md) 及详细参考文档当前为中文：

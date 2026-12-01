@@ -21,10 +21,10 @@ e2et verify '<返回的 data.ir_path>' --save --auth imported --browser managed 
 
 ```bash
 e2et case run '<name>' --auth imported --browser managed --auth-state '<本次 state>'
-e2et render "$HOME/.e2et/library/<name>/<name>.ir.json" --output "$HOME/.e2et/library/<name>/__tests__"
+e2et verify "$HOME/.e2et/library/<name>/<name>.ir.json" --compile-only --output "$HOME/.e2et/library/<name>/__tests__"
 ```
 
-case run 执行已保存测试原字节；render 只在场景未变而编译器更新时重编译，不需要 trace，`compiled/not_run` 不是回放通过。verify 每次重新编译并真实回放，只有带 `--save` 才在成功后落库。
+case run 执行已保存测试原字节；`verify --compile-only` 只在场景未变而编译器更新时重编译，不需要 trace，`compiled/not_run` 不是回放通过。verify 每次重新编译并真实回放，只有带 `--save` 才在成功后落库。
 
 ## 完整证据诊断
 

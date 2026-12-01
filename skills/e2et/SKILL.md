@@ -2,7 +2,7 @@
 name: e2et
 description: 用 e2et 测试或操作网页、录制保存和回放用例、生成或汇总原生 HTML 报告。也用于查询 e2et 命令、导入 Cookie/storageState、复用 Chrome 登录态和处理 CLI 调用失败。
 metadata:
-  version: "0.2.0"
+  version: "0.4.0"
   author: shenwei
   category: testing
   tags: [e2e, e2et, verification, trace]
@@ -21,7 +21,7 @@ metadata:
 | 保存本轮场景 | Source 通过 → build → 核对场景 → [verify --save](references/cases.md) |
 | 诊断已有候选 IR | [ir check](references/cases.md#完整证据诊断)；不启动页面 |
 | 回放已有用例 | 核对用例内容与本次身份 → [case run](references/cases.md) |
-| 重编译未变场景 | [render](references/cases.md)；不回放 |
+| 重编译未变场景 | [verify --compile-only](references/cases.md)；不回放 |
 | 汇总已有报告 | [report merge](references/acceptance.md)；不重跑 |
 
 页面操作的特殊用法见[交互](references/operations.md)，文本严格等值、样式、Console、iframe 检查见[UI 断言](references/ui-check.md)。按需读手册。

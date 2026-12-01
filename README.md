@@ -9,6 +9,8 @@ e2et is a browser-testing CLI for running explicit checks and keeping the eviden
 - Generate native HTML/JSON session reports, or merge existing native session reports.
 - Record real interactions into a trace, build IR (an intermediate test representation), and save and replay local Playwright cases.
 
+[View an interactive report](https://sv-98-maxin.github.io/e2et/report/). This real replay example uses local test fixtures and includes assertion comparisons and screenshot evidence.
+
 ## Agent, Skill, and CLI
 
 - **Agent:** turns your goal, expected results, identity, and authorization into actions and assertions; interprets the returned evidence.
@@ -136,7 +138,7 @@ For `case run` and a plain `verify`, require `data.status=passed` and read the f
 
 The report's `sessionId` identifies this replay run; `cases[].recording.session_id` identifies the recorded Source session. Current tool, CLI/runtime hashes, browser, and identity belong to `cases[].run`. The `runtime-environment` attachment records startup with status `BLOCKED`; read the final status from `facts_json` and Playwright's final result.
 
-Plain `verify` performs a real replay for a candidate trial and does not save. Use one `verify --save` when saving is authorized; adding a separate trial verify only when that second replay is explicitly needed. `render` only recompiles IR and does not require a trace; `data.status=compiled` and `data.replay=not_run` are **not replay evidence**. `case run` executes the saved test bytes, without rebuilding from the original trace.
+Plain `verify` performs a real replay for a candidate trial and does not save. Use one `verify --save` when saving is authorized; adding a separate trial verify only when that second replay is explicitly needed. `verify --compile-only` only recompiles IR and does not require a trace; `data.status=compiled` and `data.replay=not_run` are **not replay evidence**. `case run` executes the saved test bytes, without rebuilding from the original trace.
 
 ## Paths, identity, and safety
 
@@ -167,7 +169,7 @@ e2et commands session start --json
 | `session`, `page` | Session lifecycle, observation, and page operations |
 | `assert`, `capture`, `mock` | Assertions, captured values, and explicitly simulated responses |
 | `report`, `report merge` | Source reports and aggregation of existing native session reports |
-| `ir build`, `ir check`, `render` | Trace-to-IR, complete evidence diagnostics, and compilation |
+| `ir build`, `ir check`, `verify --compile-only` | Trace-to-IR, complete evidence diagnostics, and compilation |
 | `verify [--save [--force]]`, `case list`, `case run` | Replay, optionally save, discover, and rerun cases |
 
 The [Skill](skills/e2et/SKILL.md) and its detailed references are currently in Chinese:
