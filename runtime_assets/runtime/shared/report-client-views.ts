@@ -1,4 +1,4 @@
-/** 报告页浏览器脚本片段 2/3：目录、上下文、检查对照、时间线渲染；与 core 同一 IIFE 作用域。 */
+/** 报告页浏览器脚本片段 2/4：目录、上下文、检查对照、时间线渲染；与 core 同一 IIFE 作用域。 */
 export const reportClientViews = String.raw`
   async function copy(text, control, original) {
     try { await navigator.clipboard.writeText(text); control.textContent = '已复制'; }
@@ -8,7 +8,7 @@ export const reportClientViews = String.raw`
     if (!present) return node('span', 'value muted', empty || '未记录');
     const type = value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value;
     const pretty = JSON.stringify(value, null, 2), full = typeof value === 'string' ? value : pretty;
-    const compact = typeof value === 'string' && raw ? value : JSON.stringify(value), container = node('div', 'value');
+    const compact = typeof value === 'string' && raw ? value : JSON.stringify(value) ?? String(value), container = node('div', 'value');
     const typeLabel = node('span', 'value-type', type);
     if (compact.length <= 110) { container.append(typeLabel, node('code', '', compact)); return container; }
     const details = node('details'), summary = node('summary');
@@ -79,21 +79,26 @@ export const reportClientViews = String.raw`
       row.setAttribute('aria-current', String(caseIndex === currentCase));
       const main = node('div', 'case-main');
       main.append(node('div', 'case-name', caseName(testCase)), node('div', 'case-meta', stats.meta));
-      row.append(badge(state, testCase.result), main, node('span', 'case-duration', stats.duration));
+      main.append(node('div', 'case-checks', testCase.result));
+      row.append(node('span', 'case-code', testCase.id), main, node('span', 'case-duration', stats.duration));
       root.append(row);
     });
     const count = get('case-count');
     if (count) count.textContent = data.cases.length + ' 个用例 · ' + passed + ' 通过' + (failed ? ' · ' + failed + ' 失败' : '') + (blocked ? ' · ' + blocked + ' 阻断' : '');
-    const section = get('cases-section');
-    if (section) section.hidden = data.cases.length <= 1;
-    const center = get('center');
-    if (center) center.classList.toggle('multi', data.cases.length > 1);
+    const picker = get('case-picker');
+    get('directory').hidden = data.cases.length <= 1;
+    document.documentElement.dataset.caseCount = data.cases.length > 1 ? 'multi' : 'single';
+    data.cases.forEach((testCase, caseIndex) => {
+      const option = node('option', '', caseName(testCase) + ' · ' + testCase.result);
+      option.value = String(caseIndex); picker.append(option);
+    });
+    picker.value = String(currentCase);
   }
   function renderDirectory() {
     const root = get('scenarios'); root.replaceChildren();
     scopes.forEach((scope, index) => {
       if (scope.caseIndex !== currentCase) return;
-      const entry = button('', () => selectScope(index), 'scenario'); entry.dataset.index = String(index); entry.setAttribute('aria-current', String(index === currentScope));
+      const entry = button('', () => selectScope(index), 'scenario'); entry.dataset.index = String(index);
       const content = node('div'), state = scopeState(scope);
       const business = scope.allEvents.filter(isBusiness).length;
       const count = business ? business + ' 个步骤' : scope.allEvents.length + ' 条辅助记录';
@@ -104,24 +109,42 @@ export const reportClientViews = String.raw`
     });
   }
   function renderContext(scope) {
-    const root = get('context'); root.replaceChildren(); root.append(node('h2', '', scope.name));
     const testCase = data.cases[scope.caseIndex];
-    if (scope.scenario) {
-      const source = scope.scenario.source;
-      root.append(node('p', '', '预期来源：' + sourceLabels[source.kind] + (source.text ? ' · ' + source.text : '') + (source.ref ? ' · ' + source.ref : '')));
-      const details = node('details'), list = node('dl', 'facts'); details.append(node('summary', 'small muted', '前提与操作约束'));
-      fact(list, '前提', scope.scenario.preconditions, true); fact(list, '操作约束', scope.scenario.actions, has(scope.scenario, 'actions')); details.append(list); root.append(details);
-    } else if (data.cases[scope.caseIndex].acceptance) root.append(node('p', '', '该范围未绑定验收场景'));
+    get('case-name').textContent = caseName(testCase);
+    const result = testCase.result;
+    get('case-status').className = 'badge ' + result.toLowerCase();
+    get('case-status').textContent = '当前用例' + (result === 'PASS' ? '通过' : result === 'FAIL' ? '未通过' : '尚未完成') + ' · ' + result;
+    const failed = allEvents[scope.caseIndex].filter(event => event.type === 'assert' && ['fail', 'error'].includes(status(event))).length;
+    const checks = allEvents[scope.caseIndex].filter(event => event.type === 'assert').length;
+    get('case-conclusion').querySelectorAll('.case-counts').forEach(item => item.remove());
+    const conclusion = node('span', 'small muted case-counts', checks ? checks - failed + ' 项断言通过' + (failed ? ' · ' + failed + ' 项失败' : '') : testCase.summary || '本用例没有断言，不能证明需求已覆盖');
+    get('case-conclusion').append(conclusion);
+    get('case-meta').textContent = '当前用例耗时 ' + caseStats(scope.caseIndex).duration;
+    const environment = testCase.env || data.env, environmentNode = get('environment');
+    environmentNode.textContent = environment && environment !== 'default' ? '环境 · ' + environment : '';
+    environmentNode.hidden = !environmentNode.textContent;
+    const url = has(testCase, 'url') ? testCase.url : data.url, link = get('page-link');
+    link.textContent = url || '被测页面地址未记录'; link.removeAttribute('href');
+    if (url) { link.setAttribute('href', url); link.title = '打开被测页面（新窗口）'; }
+    get('replay-case-name').textContent = caseName(testCase) + ' · 按实际截图帧回放，不是视频文件';
+    const root = get('context'); root.replaceChildren();
+    const details = node('details', 'scope-details'); details.append(node('summary', '', '验收场景与执行边界'));
+    scopes.filter(item => item.caseIndex === scope.caseIndex).forEach(item => {
+      const description = node('p', 'scope-description', item.name);
+      if (item.scenario) description.append(node('span', 'small muted', '预期来源：' + sourceLabels[item.scenario.source.kind] + (item.scenario.source.text ? ' · ' + item.scenario.source.text : '') + (item.scenario.source.ref ? ' · ' + item.scenario.source.ref : '')));
+      details.append(description);
+    });
+    root.append(details);
     const coverage = testCase.coverage || data.coverage;
     if (coverage && (coverage.plan || coverage.missing.length || coverage.unplanned.length)) {
-      const details = node('details', 'coverage-boundary');
-      details.append(node('summary', '', '验证范围与边界' + (coverage.missing.length ? ' · 覆盖计划缺失 ' + coverage.missing.length + ' 项' : '')));
+      const boundary = node('section', 'coverage-boundary');
+      boundary.append(node('h3', '', '验证范围与边界' + (coverage.missing.length ? ' · 覆盖计划缺失 ' + coverage.missing.length + ' 项' : '')));
       const list = node('dl', 'facts');
       fact(list, '计划范围', coverage.plan, coverage.plan !== null, '未提供覆盖计划');
       fact(list, '已执行', coverage.executed, true);
       fact(list, '缺失', coverage.missing, true);
       fact(list, '计划外', coverage.unplanned, true);
-      details.append(list); root.append(details);
+      boundary.append(list); details.append(boundary);
     }
     if (testCase.backendInfo) {
       const info = testCase.backendInfo, details = node('details', 'tech-evidence backend-diagnostics');
@@ -135,7 +158,7 @@ export const reportClientViews = String.raw`
     if (scopeState(scope) === 'blocked') {
       const steps = scope.group === undefined && !scope.scenario ? testCase.steps : testCase.steps.filter(step => step.group === scope.group);
       const notices = steps.filter(step => step.status === 'blocked' || step.sourceStatus === 'blocked').map(step => step.screenshotNotice || step.observation).filter(Boolean);
-      root.append(node('p', 'alert', '场景阻断 · ' + (notices.join('；') || testCase.summary || '本次执行报告标记 BLOCKED')));
+      details.append(node('p', 'alert', '场景阻断 · ' + (notices.join('；') || testCase.summary || '本次执行报告标记 BLOCKED')));
     }
   }
   function humanValue(value, present, empty, note, exact) {
@@ -163,15 +186,26 @@ export const reportClientViews = String.raw`
   function stepEvents(scope) { return scope.events.filter(event => event.type !== 'assert'); }
   function stepChecks(scope, actionId) { return scope.events.filter(event => event.type === 'assert' && event.actionId === actionId); }
   let checkRows = [];
+  let selectedEvidence;
   function stepIndexOf(scope, event) {
     const actionId = event.type === 'action' ? event.id : event.actionId;
     if (!actionId) return undefined;
     const index = stepEvents(scope).findIndex(item => item.type === 'action' && (item.id === actionId || item.actionId === actionId));
     return index < 0 ? undefined : index + 1;
   }
+  function actionForEvent(scope, event) {
+    const actionId = event && (event.type === 'action' ? event.id : event.actionId);
+    return actionId ? allEvents[scope.caseIndex].find(item => item.type === 'action' && (item.id === actionId || item.actionId === actionId)) : undefined;
+  }
+  function checkContext(scope, event, plan) {
+    if (plan && scope.scenario) return scope.scenario.goal;
+    const action = actionForEvent(scope, event);
+    if (action && action.intent) return actionTitle(action);
+    return scope.scenario ? scope.scenario.goal : '页面检查';
+  }
   function checkRow(scope, plan, event, events) {
     const state = plan ? planState(events) : status(event);
-    const row = node('article', 'check'); row.dataset.state = state;
+    const row = button('', () => selectEvidence({ scope, plan, event: anchor, events }), 'check'); row.dataset.state = state;
     if (plan) row.dataset.planId = plan.id;
     if (events && events.length) row.dataset.eventIds = events.map(item => item.id).join(',');
     const anchor = events.find(item => ['fail', 'error'].includes(status(item))) || event || events[0];
@@ -179,10 +213,7 @@ export const reportClientViews = String.raw`
     const apis = anchor ? apisForEvent(scope.caseIndex, anchor) : [], api = apis[0];
     const apiAssertion = Boolean(anchor && (anchor.kind === 'api' || anchor.kind === 'request'));
     const label = plan ? plan.expectation : apiAssertion ? '接口断言 · ' + (api ? apiLabel(api) : '未关联') : assertionTitle(anchor);
-    const title = button(label, () => {
-      if (!anchor) return;
-      selectedCheck = anchor.id; selectCheck(anchor.id); focusStep(anchor.id);
-    }, 'check-name');
+    const title = node('span', 'check-name'); title.append(node('span', '', label), node('small', 'small muted', checkContext(scope, anchor, plan)));
     const head = node('div', 'check-head'); head.append(badge(state), title);
     const bits = [];
     if (anchor) {
@@ -194,68 +225,53 @@ export const reportClientViews = String.raw`
     if (events.length > 1) bits.push(events.length + ' 条记录');
     head.append(node('span', 'check-meta', bits.join(' · ')));
     row.append(head);
-    const details = node('details', 'check-detail');
-    details.append(node('summary', 'small muted', '详情'));
-    const facts = node('dl', 'facts');
-    if (!anchor) {
-      humanFact(facts, '期望', plan.expectation, true, undefined, undefined, true);
-      humanFact(facts, '本次结果', '未执行或未绑定', true);
-    } else {
-      const expected = assertionValue(anchor);
-      if (apiAssertion) {
-        if (api) humanFact(facts, '接口状态', api.status, has(api, 'status'), '未记录');
-        else humanFact(facts, '接口', '未关联接口证据', true);
-        const path = record(anchor.expect).path;
-        if (path) humanFact(facts, '断言字段', path, true);
-      } else humanFact(facts, '对象', targetSummary(anchor), true);
-      humanFact(facts, '条件', assertionCondition(anchor), true);
-      humanFact(facts, '期望', expected, expected !== undefined, '未记录', undefined, true);
-      actualFact(facts, '实测', anchor);
-      if (whitespaceNote(expected)) humanFact(facts, '空白检查', whitespaceNote(expected), true);
-    }
-    details.append(facts);
-    if (anchor) {
-      if (anchor.error) details.append(node('p', 'error-message', (anchor.error.code || '') + ' ' + anchor.error.message));
-      if (anchor.redacted || anchor.truncated) details.append(node('p', 'alert', [anchor.redacted && '已脱敏', anchor.truncated && '生产记录已截断'].filter(Boolean).join(' · ') + '，完整核验受此边界限制'));
-      const flagged = ['fail', 'error'].includes(status(anchor)) || apis.some(api => Number(api.status) >= 400) || scopeState(scope) !== 'pass';
-      const trace = apis.find(api => api.traceId);
-      if (flagged && trace) details.append(node('p', 'trace-id', 'traceId · ' + trace.traceId));
-      if (apis.length) {
-        const tech = node('details', 'tech-evidence');
-        tech.append(node('summary', '', '接口证据 · ' + apis.map(apiLabel).join(' / ')));
-        apis.forEach(api => tech.append(apiEvidence(api)));
-        details.append(tech);
-      }
-    }
-    row.append(details);
     return row;
+  }
+  function caseEntries(caseIndex) {
+    const entries = [];
+    scopes.filter(scope => scope.caseIndex === caseIndex).forEach(scope => {
+      const handled = new Set();
+      if (scope.scenario) scope.scenario.checks.forEach(plan => {
+        const events = boundEvents(scope.caseIndex, scope.scenario, plan);
+        events.forEach(event => handled.add(event.id));
+        entries.push({ scope, plan, event: events.find(event => ['fail', 'error'].includes(status(event))) || events[events.length - 1], events });
+      });
+      scope.events.filter(event => event.type === 'assert' && !handled.has(event.id)).forEach(event => entries.push({ scope, plan: undefined, event, events: [event] }));
+    });
+    return entries;
+  }
+  function entryState(entry) { return entry.plan ? planState(entry.events) : entry.event ? status(entry.event) : 'unverified'; }
+  function checkTableCell(value, present, empty, kind, state) {
+    const cell = node('span', 'check-cell ' + kind);
+    if (state) cell.dataset.state = state;
+    cell.append(node('span', 'mobile-label', ''), valueNode(value, present, empty, true));
+    return cell;
+  }
+  function renderCheckTable(entries) {
+    return entries.map(entry => {
+      const event = entry.event, apis = event ? apisForEvent(entry.scope.caseIndex, event) : [];
+      const expected = entry.plan ? entry.plan.expectation : event ? assertionValue(event) : undefined;
+      const present = Boolean(event && (event.actualStatus === undefined || event.actualStatus === 'present') && has(event, 'actual'));
+      const actual = event && actualSummary(event) !== undefined ? actualSummary(event) : event ? event.actual : undefined;
+      const row = checkRow(entry.scope, entry.plan, event, entry.events);
+      row.querySelectorAll('.check-facts').forEach(facts => facts.remove());
+      const state = entryState(entry);
+      row.append(checkTableCell(expected, expected !== undefined, '未记录', 'expected'),
+        checkTableCell(actual, present, event ? '未采集' : '未执行', 'actual', state), node('span', 'check-result', states[state] || state));
+      return row;
+    });
   }
   function renderChecks(scope) {
     const root = get('checks'), section = get('checks-section');
     root.replaceChildren(); checkRows = [];
-    if (scope.scenario) {
-      const handled = new Set();
-      scope.scenario.checks.forEach(plan => {
-        const events = boundEvents(scope.caseIndex, scope.scenario, plan);
-        events.forEach(event => handled.add(event.id));
-        const primary = events.find(event => ['fail', 'error'].includes(status(event))) || events[events.length - 1];
-        root.append(checkRow(scope, plan, primary, events));
-      });
-      const extras = scope.events.filter(event => event.type === 'assert' && !handled.has(event.id));
-      if (extras.length) {
-        const details = node('details', 'check-extras');
-        details.append(node('summary', '', '计划外断言 · ' + extras.length + ' 条'));
-        extras.forEach(event => details.append(checkRow(scope, undefined, event, [event])));
-        root.append(details);
-      }
-      if (!scope.scenario.checks.length) root.append(node('p', 'alert', '验收说明没有计划检查，需求覆盖未验证'));
-    } else {
-      scope.events.filter(event => event.type === 'assert').forEach(event => root.append(checkRow(scope, undefined, event, [event])));
-    }
+    const entries = caseEntries(scope.caseIndex);
+    renderCheckTable(entries).forEach(row => root.append(row));
     checkRows = Array.from(root.querySelectorAll('.check'));
-    const count = root.querySelectorAll('.check').length;
-    get('check-count').textContent = count ? count + ' 项' : '';
-    if (section) section.hidden = !root.children.length;
+    get('check-count').textContent = entries.length ? entries.length + ' 项' : '无断言记录';
+    section.hidden = false;
+    if (!entries.length) root.append(node('p', 'alert', '本用例没有验收项或实际断言；不能证明需求已覆盖。'));
+    const selected = selectedCheck ? entries.find(entry => entry.event && entry.event.id === selectedCheck) : undefined;
+    if (selected) selectEvidence(selected); else renderEmptyEvidence();
   }
   function actionMeta(event) {
     if (event.kind === 'open' || event.kind === 'refresh') return event.args && event.args.url || event.input || '';
@@ -346,8 +362,54 @@ export const reportClientViews = String.raw`
   }
   function renderSteps(scope) {
     const root = get('steps'); root.replaceChildren();
-    const steps = stepEvents(scope), events = steps.length ? steps : scope.events;
+    const steps = stepEvents(scope).filter(event => event.type === 'action' || event.type === 'error'), events = steps.length ? steps : scope.events.filter(event => event.type === 'assert');
     if (!events.length) { root.append(node('p', 'empty', '本范围没有可展示的业务步骤。')); return; }
     events.forEach((event, index) => root.append(stepBlock(scope, event, index)));
+  }
+  function renderEvidence(entry, tab) {
+    const event = entry.event, plan = entry.plan, state = entryState(entry), scope = entry.scope;
+    const title = plan ? plan.expectation : event ? assertionTitle(event) : scope.name;
+    get('evidence-context').replaceChildren(badge(state), node('h3', '', title), node('p', 'small muted', checkContext(scope, event, plan)));
+    get('evidence-index').textContent = caseEntries(scope.caseIndex).indexOf(entry) + 1 + ' / ' + caseEntries(scope.caseIndex).length;
+    ['compare', 'image', 'raw'].forEach(name => { get(name === 'image' ? 'evidence-image' : 'evidence-tab-' + name).setAttribute('aria-selected', String(name === tab)); });
+    get('evidence-panel').setAttribute('aria-labelledby', tab === 'image' ? 'evidence-image' : 'evidence-tab-' + tab);
+    const root = get('evidence-panel'); root.replaceChildren();
+    if (tab === 'raw') {
+      root.append(node('pre', 'raw-json', JSON.stringify({ plan: plan || '未提供独立验收项', events: entry.events.length ? entry.events : '未执行或未绑定' }, null, 2))); return;
+    }
+    if (tab === 'image') { renderEvidenceImage(entry); return; }
+    if (!event) {
+      root.append(node('p', 'empty', '未执行或未绑定；没有实测值，也没有可归属的截图。')); return;
+    }
+    const facts = node('dl', 'facts check');
+    facts.dataset.state = state;
+    facts.dataset.eventIds = entry.events.map(item => item.id).join(',');
+    if (event.kind === 'api' || event.kind === 'request') {
+      const api = apisForEvent(scope.caseIndex, event)[0];
+      humanFact(facts, '接口状态', api && api.status, Boolean(api && has(api, 'status')), '未关联接口证据');
+      const path = record(event.expect).path;
+      if (path) humanFact(facts, '断言字段', path, true);
+    } else humanFact(facts, '技术定位', targetSummary(event), true);
+    humanFact(facts, '条件', assertionCondition(event), true);
+    humanFact(facts, '期望', plan ? plan.expectation : assertionValue(event), plan ? true : assertionValue(event) !== undefined, '未记录', undefined, true);
+    actualFact(facts, '实测', event);
+    if (whitespaceNote(assertionValue(event))) humanFact(facts, '空白检查', whitespaceNote(assertionValue(event)), true);
+    const container = node('div', 'evidence-check'); container.append(facts); root.append(container);
+    if (event.error) root.append(node('p', 'error-message', (event.error.code || '') + ' ' + event.error.message));
+    if (event.redacted || event.truncated) root.append(node('p', 'alert', [event.redacted && '已脱敏', event.truncated && '生产记录已截断'].filter(Boolean).join(' · ') + '，完整核验受此边界限制'));
+    const apis = apisForEvent(scope.caseIndex, event), flagged = ['fail', 'error'].includes(status(event)) || apis.some(api => Number(api.status) >= 400) || scopeState(scope) !== 'pass';
+    const trace = apis.find(api => api.traceId);
+    if (flagged && trace) container.append(node('p', 'trace-id', 'traceId · ' + trace.traceId));
+    if (apis.length) {
+      const tech = node('details', 'tech-evidence'); tech.append(node('summary', '', '接口证据 · ' + apis.map(apiLabel).join(' / ')));
+      apis.forEach(api => tech.append(apiEvidence(api))); container.append(tech);
+    }
+  }
+  function renderEmptyEvidence() {
+    selectedEvidence = undefined;
+    get('evidence-tabs').hidden = true;
+    get('evidence-context').replaceChildren(node('h3', '', '选择一项验收结果'), node('p', 'small muted', '点击左侧验收清单中的任意一项，查看期望、实测和截图证据。'));
+    get('evidence-index').textContent = '';
+    get('evidence-panel').replaceChildren(node('p', 'empty', '当前没有选中的验收项。'));
   }
 `;

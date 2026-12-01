@@ -19,8 +19,10 @@ if (!tarballInput || extra || !fs.existsSync(tarballInput) || !tarballInput.ends
 }
 assert(Number(process.versions.node.split('.')[0]) >= 20, 'Node.js 20+ required');
 const tarball = path.resolve(tarballInput);
-const defaultRoot = path.join(os.homedir(), '.e2et');
-const artifactParent = path.join(defaultRoot, 'workspace');
+// 专用子 HOME 只隔离 CLI 默认 workspace/库；报告仍留在 CI 既有上传根。
+const childHome = fs.mkdtempSync(path.join(os.tmpdir(), 'e2et-package-home-'));
+const defaultRoot = path.join(childHome, '.e2et');
+const artifactParent = path.join(os.homedir(), '.e2et', 'workspace');
 fs.mkdirSync(artifactParent, { recursive: true });
 const artifacts = fs.mkdtempSync(path.join(artifactParent, 'package-verification-'));
 const privateDir = path.join(artifacts, 'private');
@@ -58,14 +60,14 @@ const caseRoot = path.join(defaultRoot, 'library', caseName);
 const cli = path.join(prefix, 'bin', 'e2et');
 const installedRoot = path.join(prefix, 'lib', 'node_modules', expectedPackage.name);
 const sourceCli = path.join(root, 'dist', 'cli.js');
-const cleanEnv = { ...process.env };
+const cleanEnv = { ...process.env, HOME: childHome };
 for (const key of Object.keys(cleanEnv)) {
   if (/^(E2ET_|WDK_|PLAYWRIGHT_|CHROME_|PUPPETEER_|BROWSER_|CDP_)/.test(key)
     || ['HEADLESS', 'AUTH_STATE', 'USER_DATA_DIR', 'NODE_OPTIONS', 'NODE_PATH', 'NODE_TLS_REJECT_UNAUTHORIZED', 'TEST_ENV'].includes(key)) delete cleanEnv[key];
 }
 const env = { ...cleanEnv, E2ET_HOME: workRoot, E2ET_AUTH_STATE: state, E2ET_MANAGED_HEADLESS: 'true', HEADLESS: 'true' };
 const receipt = { status: 'running', package: expectedPackage.name, version: expectedPackage.version, tarball, artifacts, case: caseName,
-  work_root: workRoot, default_work_root: defaultRoot, input_state_format: 'empty_standard_storage_state', commands: [], startups: [], reports: [], http_observations: [], cleanup: [] };
+  child_home: childHome, work_root: workRoot, default_work_root: defaultRoot, input_state_format: 'empty_standard_storage_state', commands: [], startups: [], reports: [], http_observations: [], cleanup: [] };
 const sessions = new Set();
 let fixture;
 let origin;
@@ -174,12 +176,34 @@ async function invoke(label, args, options = {}) {
   return json.data ?? json;
 }
 
+function commandKey(command) {
+  return command.subcommand === undefined || command.subcommand === null ? command.name : `${command.name}/${command.subcommand}`;
+}
 function commandShape(commands) {
-  assert.equal(commands.length, 58, 'Expected 58 actual command definitions');
+  assert.equal(commands.length, 52, 'Expected 52 actual command definitions');
+  const keys = commands.map(commandKey);
+  assert.equal(new Set(keys).size, keys.length, 'Duplicate command definitions');
   return commands.map(({ name, subcommand, args }) => ({ name, subcommand: subcommand ?? null,
     args: args.map(arg => ({ name: arg.name, kind: arg.kind, required: arg.required ?? false,
       variadic: arg.variadic ?? false, enum: arg.enum ?? null })) }))
-    .sort((a, b) => `${a.name}/${a.subcommand}`.localeCompare(`${b.name}/${b.subcommand}`));
+    .sort((a, b) => commandKey(a).localeCompare(commandKey(b)));
+}
+function assertCommandSurface(commands) {
+  const byKey = new Map(commands.map(command => [commandKey(command), command]));
+  for (const retired of ['page/type', 'page/choose', 'assert/visible', 'assert/absent', 'land', 'judge']) {
+    assert(!byKey.has(retired), `Retired command still advertised: ${retired}`);
+  }
+  const fill = byKey.get('page/fill');
+  assert.deepEqual(fill?.args.find(arg => arg.name === '--mode')?.enum, ['type']);
+  const select = byKey.get('page/select');
+  assert.equal(select?.args.find(arg => arg.name === 'option')?.variadic, true);
+  assert.equal(select?.args.some(arg => arg.name === '--add' && arg.kind === 'flag'), true);
+  const visibility = byKey.get('assert/visibility');
+  assert.deepEqual(visibility?.args.find(arg => arg.name === '--expect')?.enum, ['visible', 'hidden']);
+  const verify = byKey.get('verify');
+  assert.equal(verify?.args.some(arg => arg.name === '--save' && arg.kind === 'flag'), true);
+  assert.equal(verify?.args.some(arg => arg.name === '--force' && arg.kind === 'flag'), true);
+  return { retired: ['page type', 'page choose', 'assert visible', 'assert absent', 'land', 'judge'] };
 }
 
 function png(bytes) {
@@ -477,6 +501,18 @@ async function observations() {
   receipt.http_observations.push({ path: file, sha256: sha(raw), records });
   return records;
 }
+function convergenceRecords(records, loadId) {
+  return records.flatMap(record => {
+    if (record.path !== '/fixture-beta-event') return [];
+    let value;
+    try { value = JSON.parse(record.body); } catch { return []; }
+    return value.kind === 'convergence' && value.load_id === loadId ? [value] : [];
+  });
+}
+function convergenceSnapshot(record) {
+  return record && typeof record === 'object' && record.kind === 'convergence' && record.snapshot && typeof record.snapshot === 'object'
+    ? record.snapshot : undefined;
+}
 async function delta(before, expected) {
   const after = await observations();
   assert.deepEqual(after.slice(0, before.length), before, 'Existing HTTP observations changed');
@@ -487,10 +523,38 @@ async function delta(before, expected) {
   }
   return after;
 }
+async function convergenceLoad(pageObject, url) {
+  const existing = new Set((await observations()).filter(record => record.path === '/fixture-beta-event')
+    .flatMap(record => { try { const value = JSON.parse(record.body); return value.load_id ? [value.load_id] : []; } catch { return []; } }));
+  await pageObject.goto(url);
+  const records = await observations();
+  const loadIds = records.filter(record => record.path === '/fixture-beta-event')
+    .flatMap(record => { try { const value = JSON.parse(record.body); return value.kind === 'convergence' && value.load_id ? [value.load_id] : []; } catch { return []; } })
+    .filter((id, index, all) => !existing.has(id) && all.indexOf(id) === index);
+  assert.equal(loadIds.length, 1, 'Convergence page did not expose exactly one load_id');
+  const events = convergenceRecords(records, loadIds[0]);
+  const initial = events.find(record => record.event === 'init');
+  const snapshot = convergenceSnapshot(initial);
+  assert(snapshot, 'Convergence page did not emit real init snapshot');
+  assert.equal(snapshot.schemaVersion, 1);
+  assert.equal(snapshot.ready, true);
+  assert.equal(snapshot.load_id, loadIds[0]);
+  return { loadId: loadIds[0], initial: snapshot, records };
+}
+async function convergenceAfter(loadId) {
+  const events = convergenceRecords(await observations(), loadId);
+  const last = convergenceSnapshot(events.at(-1));
+  assert(last, 'Convergence page has no final snapshot');
+  return { events, last };
+}
+function traceActions(sid) {
+  const file = path.join(workRoot, 'workspace', 'traces', sid, 'trace.jsonl');
+  return fs.readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line)).filter(event => event.t === 'action');
+}
 function intactCase() {
   assert.equal(fileSha(irFile), irSha, 'Recorded IR changed');
   if (savedManifest) assert.deepEqual(manifest(caseRoot), savedManifest, 'Saved IR/test/fixtures changed');
-  else assert(!fs.existsSync(caseRoot), 'Failed land created a case');
+  else assert(!fs.existsSync(caseRoot), 'Failed save created a case');
 }
 async function rejected(label, args, options, output, stateError, expectedDelta = 0) {
   const before = await observations();
@@ -593,11 +657,12 @@ async function main() {
   const runtimeDigest = sha(Object.keys(runtimeHashes).sort().map(file => `${file.split(path.sep).join('/')}\0${runtimeHashes[file]}\n`).join(''));
   receipt.installed = { prefix, cli, real_cli: fs.realpathSync(cli), cli_sha256: installedCliSha, runtime_sha256: runtimeHashes, runtime_digest: runtimeDigest, skill_sha256: installedSkillHashes,
     dependencies: { '@playwright/test': playwrightVersion, ws: readJson(requireInstalled.resolve('ws/package.json')).version } };
-  const browserPath = await command('chromium-path', process.execPath, ['-e', 'const {createRequire}=require("node:module"); const r=createRequire(process.argv[1]); console.log(r("@playwright/test").chromium.executablePath());', path.join(installedRoot, 'package.json')], cleanEnv);
+  const browserEnv = { ...cleanEnv, HOME: os.homedir() };
+  const browserPath = await command('chromium-path', process.execPath, ['-e', 'const {createRequire}=require("node:module"); const r=createRequire(process.argv[1]); console.log(r("@playwright/test").chromium.executablePath());', path.join(installedRoot, 'package.json')], browserEnv);
   assert.equal(browserPath.code, 0);
   env.BROWSER_EXECUTABLE_PATH = browserPath.stdout.trim();
   if (!fs.existsSync(env.BROWSER_EXECUTABLE_PATH)) {
-    const browserInstall = await command('install-chromium', process.execPath, [path.join(path.dirname(playwrightPackage), 'cli.js'), 'install', 'chromium'], cleanEnv);
+    const browserInstall = await command('install-chromium', process.execPath, [path.join(path.dirname(playwrightPackage), 'cli.js'), 'install', 'chromium'], browserEnv);
     assert.equal(browserInstall.code, 0, browserInstall.stderr);
   }
   fs.accessSync(env.BROWSER_EXECUTABLE_PATH, fs.constants.X_OK);
@@ -619,6 +684,7 @@ async function main() {
   assert.equal(sourceEnvelope.ok, true);
   const definitions = await invoke('installed-commands', ['commands', '--json']);
   assert.deepEqual(commandShape(definitions.commands), commandShape(sourceEnvelope.data.commands));
+  receipt.command_surface = assertCommandSurface(definitions.commands);
   receipt.command_shape = commandShape(definitions.commands);
   assert.equal((await invoke('setup-override', ['setup'])).workspace, path.join(workRoot, 'workspace'));
   assert.equal((await invoke('setup-default', ['setup'], { env: { E2ET_HOME: undefined } })).workspace, path.join(defaultRoot, 'workspace'));
@@ -642,8 +708,180 @@ async function main() {
   const mode = await fetch(`${origin}/fixture-mode`, { method: 'POST', body: JSON.stringify({ negative: false, category_noop: false }) });
   assert.equal(mode.status, 200);
   assert.deepEqual(await mode.json(), { negative: false, category_noop: false });
+  const convergenceSid = (await invoke('convergence-session-start', ['session', 'start', '--auth', 'imported', '--browser', 'managed'])).session_id;
+  sessions.add(convergenceSid);
+  const convergencePage = {
+    goto: async url => {
+      const opened = await invoke('convergence-open', ['page', 'open', '-s', convergenceSid, url, '--intent', '打开 convergence 夹具', '--group', 'convergence']);
+      assert.equal(opened.url, url);
+    },
+  };
+  const useConvergenceMode = async (value, extra = {}) => {
+    const response = await fetch(`${origin}/fixture-mode`, { method: 'POST', body: JSON.stringify({ negative: value, category_noop: false, ...extra }) });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const convergenceAssert = async (label, sub, args) => invoke(`convergence-${label}`, ['assert', sub, '-s', convergenceSid, ...args, '--group', 'convergence'], { pass: true });
+
+  await useConvergenceMode(false);
+  const nativeA = await convergenceLoad(convergencePage, `${origin}/contract-convergence?mode=native`);
+  assert.deepEqual(nativeA.initial.fields.a, { name: '字段A', value: 'A旧值', focus: 0, input: 0, change: 0 });
+  assert.deepEqual(nativeA.initial.fields.b, { name: '字段B', value: 'B旧值', focus: 0, input: 0, change: 0, readOnly: false, ariaReadonly: false });
+  assert.equal(nativeA.initial.fields.date.value, '2026-11-01');
+  const retiredBefore = await observations();
+  const retiredActions = traceActions(convergenceSid).length;
+  for (const [label, args] of [
+    ['land', ['land', path.join(artifacts, 'missing-ir.json')]],
+    ['page type', ['page', 'type', '-s', convergenceSid, 'label=字段A', '退役入口', '--intent', '退役 page type']],
+    ['page choose', ['page', 'choose', '-s', convergenceSid, 'label=多选下拉', '乙项', '--intent', '退役 page choose']],
+    ['assert visible', ['assert', 'visible', '-s', convergenceSid, 'css=#visibility-visible', '--group', 'convergence']],
+    ['assert absent', ['assert', 'absent', '-s', convergenceSid, 'css=#visibility-missing', '--group', 'convergence']],
+    ['invalid visibility', ['assert', 'visibility', '-s', convergenceSid, 'css=#visibility-visible', '--expect', 'invalid', '--group', 'convergence']],
+  ]) {
+    await invoke(`retired-${label.replace(' ', '-')}`, args, { code: 2, error: 'USAGE' });
+  }
+  await delta(retiredBefore, 0);
+  assert.equal(traceActions(convergenceSid).length, retiredActions, 'Rejected syntax wrote an action trace');
+
+  await invoke('convergence-fill-batch', ['page', 'fill', '-s', convergenceSid, 'label=字段A', '普通填', '--intent', '普通填充', '--group', 'convergence']);
+  let eventEnd = (await convergenceAfter(nativeA.loadId)).last;
+  assert.equal(eventEnd.fields.a.value, '普通填');
+  assert.equal(eventEnd.fields.a.focus, 1);
+  assert.equal(eventEnd.fields.a.input, 1);
+  await invoke('convergence-fill-type', ['page', 'fill', '-s', convergenceSid, 'label=字段B', '逐字输', '--mode', 'type', '--intent', '逐字符填充', '--group', 'convergence']);
+  eventEnd = (await convergenceAfter(nativeA.loadId)).last;
+  assert.equal(eventEnd.fields.b.value, '逐字输');
+  assert.equal(eventEnd.fields.b.focus, 1);
+  assert.equal(eventEnd.fields.b.input, 3);
+  receipt.convergence_fill_events = { batch: { field: 'a', value: '普通填', focus: 1, input: 1, change: 0 },
+    type: { field: 'b', value: '逐字输', focus: 1, input: 3, chars: 3 } };
+
+  await convergenceAssert('visibility-visible', 'visibility', ['css=#visibility-visible', '--expect', 'visible']);
+  await convergenceAssert('visibility-display-none', 'visibility', ['css=#visibility-none', '--expect', 'hidden']);
+  await convergenceAssert('visibility-invisible', 'visibility', ['css=#visibility-invisible', '--expect', 'hidden']);
+  await convergenceAssert('visibility-missing', 'visibility', ['css=#visibility-missing', '--expect', 'hidden']);
+  await invoke('convergence-visibility-visible-negative', ['assert', 'visibility', '-s', convergenceSid, 'css=#visibility-visible', '--expect', 'hidden', '--group', 'convergence'], { pass: false });
+  await invoke('convergence-visibility-hidden-negative', ['assert', 'visibility', '-s', convergenceSid, 'css=#visibility-none', '--expect', 'visible', '--group', 'convergence'], { pass: false });
+  await invoke('convergence-native-fill-a', ['page', 'fill-form', '-s', convergenceSid, '--field', '字段A=A甲', '--field', '字段B=B甲', '--intent', '原生显式甲', '--group', 'convergence']);
+  let nativeEnd = (await convergenceAfter(nativeA.loadId)).last;
+  assert.equal(nativeEnd.fields.a.value, 'A甲');
+  assert.equal(nativeEnd.fields.b.value, 'B甲');
+  assert.equal(nativeEnd.fields.date.value, '2026-11-01');
+  await invoke('convergence-native-fill-b', ['page', 'fill-form', '-s', convergenceSid, '--field', '字段A=A乙', '--field', '字段B=B乙', '--intent', '原生显式乙', '--group', 'convergence']);
+  nativeEnd = (await convergenceAfter(nativeA.loadId)).last;
+  assert.equal(nativeEnd.fields.a.value, 'A乙');
+  assert.equal(nativeEnd.fields.b.value, 'B乙');
+  await convergenceAssert('native-a', 'field', ['字段A', 'A乙']);
+  await convergenceAssert('native-b', 'field', ['字段B', 'B乙']);
+  await convergenceAssert('native-date', 'field', ['日期', '2026-11-01']);
+
+  const ariaA = await convergenceLoad(convergencePage, `${origin}/contract-convergence?mode=aria`);
+  await invoke('convergence-aria-fill-a', ['page', 'fill-form', '-s', convergenceSid, '--field', '字段A=A甲', '--field', '字段B=B甲', '--intent', 'ARIA显式甲', '--group', 'convergence']);
+  let ariaEnd = (await convergenceAfter(ariaA.loadId)).last;
+  assert.equal(ariaEnd.fields.a.value, 'A甲');
+  assert.equal(ariaEnd.fields.b.value, 'B甲');
+  await invoke('convergence-aria-fill-b', ['page', 'fill-form', '-s', convergenceSid, '--field', '字段A=A乙', '--field', '字段B=B乙', '--intent', 'ARIA显式乙', '--group', 'convergence']);
+  ariaEnd = (await convergenceAfter(ariaA.loadId)).last;
+  assert.equal(ariaEnd.fields.a.value, 'A乙');
+  assert.equal(ariaEnd.fields.b.value, 'B乙');
+  await convergenceAssert('aria-a', 'data', ['--local-storage', 'e2et_convergence', '--path', 'fields.a.value', '--equals', '"A乙"']);
+  await convergenceAssert('aria-b', 'data', ['--local-storage', 'e2et_convergence', '--path', 'fields.b.value', '--equals', '"B乙"']);
+
+  await invoke('convergence-selection-open', ['page', 'open', '-s', convergenceSid, `${origin}/contract-selection`, '--intent', '打开选择夹具', '--group', 'convergence']);
+  const addOneAction = await invoke('convergence-add-one', ['page', 'select', '-s', convergenceSid, 'label=多选下拉', '乙项', '--add', '--save-as', 'selectedAddOne', '--intent', '追加一项', '--group', 'convergence']);
+  await convergenceAssert('select-add-one', 'text', ['甲项,乙项', '--within', 'css=#sel-nm-status']);
+  assert.equal(addOneAction.saved.value, JSON.stringify(['乙项']));
+  const addTwoAction = await invoke('convergence-add-two', ['page', 'select', '-s', convergenceSid, 'label=多选下拉', '乙项', '丙项', '--add', '--save-as', 'selectedAddTwo', '--intent', '追加多项', '--group', 'convergence']);
+  await convergenceAssert('select-add-two', 'text', ['甲项,乙项,丙项', '--within', 'css=#sel-nm-status']);
+  assert.equal(addTwoAction.saved.value, JSON.stringify(['乙项', '丙项']));
+  receipt.convergence_select = { add_one: addOneAction.saved.value, add_two: addTwoAction.saved.value,
+    status_after_one: '甲项,乙项', status_after_two: '甲项,乙项,丙项' };
+
+  for (const mode of ['native-readonly', 'aria-readonly']) {
+    await useConvergenceMode(false);
+    const readonly = await convergenceLoad(convergencePage, `${origin}/contract-convergence?mode=${mode}`);
+    const stopBefore = await convergenceAfter(readonly.loadId);
+    assert.equal(stopBefore.last.fields.a.value, 'A旧值');
+    assert.equal(stopBefore.last.fields.b.value, 'B旧值');
+    assert.equal(readonly.initial.fields.b.value, 'B旧值');
+    assert.equal(readonly.initial.fields.b.readOnly, mode === 'native-readonly');
+    assert.equal(readonly.initial.fields.b.ariaReadonly, mode === 'aria-readonly');
+    for (const key of ['a', 'b']) {
+      for (const event of ['focus', 'input', 'change']) {
+        await convergenceAssert(`${mode}-${key}-${event}-before`, 'data', ['--local-storage', 'e2et_convergence', '--path', `fields.${key}.${event}`, '--equals', '0']);
+      }
+    }
+    await invoke(`convergence-${mode}-reject`, ['page', 'fill-form', '-s', convergenceSid, '--field', '字段A=A甲', '--field', '字段B=B甲', '--intent', '只读拒绝', '--group', 'convergence'], { code: 1 });
+    const end = (await convergenceAfter(readonly.loadId)).last;
+    assert.equal(end.fields.a.value, 'A旧值');
+    assert.equal(end.fields.b.value, 'B旧值');
+    for (const key of ['a', 'b']) {
+      for (const event of ['focus', 'input', 'change']) {
+        assert.equal(end.fields[key][event], 0, `${mode} ${key}.${event} changed`);
+        await convergenceAssert(`${mode}-${key}-${event}-after`, 'data', ['--local-storage', 'e2et_convergence', '--path', `fields.${key}.${event}`, '--equals', '0']);
+      }
+    }
+    const stopAfter = await convergenceAfter(readonly.loadId);
+    assert.deepEqual(stopAfter.last.fields.a.value, stopBefore.last.fields.a.value);
+    assert.deepEqual(stopAfter.last.fields.b.value, stopBefore.last.fields.b.value);
+  }
+
+  for (const mode of ['native-rename', 'aria-rename']) {
+    await useConvergenceMode(false);
+    const rename = await convergenceLoad(convergencePage, `${origin}/contract-convergence?mode=${mode}`);
+    await invoke(`convergence-${mode}-fill`, ['page', 'fill-form', '-s', convergenceSid, '--field', '字段B=B甲', '--field', '字段A=A甲', '--intent', '改名预检', '--group', 'convergence']);
+    const end = (await convergenceAfter(rename.loadId)).last;
+    assert.equal(end.fields.a.value, 'A甲');
+    assert.equal(end.fields.b.value, 'B甲');
+    assert.equal(end.fields.b.name, '字段B已改名');
+    if (mode === 'aria-rename') {
+      await convergenceAssert(`${mode}-a`, 'data', ['--local-storage', 'e2et_convergence', '--path', 'fields.a.value', '--equals', '"A甲"']);
+      await convergenceAssert(`${mode}-b`, 'data', ['--local-storage', 'e2et_convergence', '--path', 'fields.b.value', '--equals', '"B甲"']);
+    } else {
+      await convergenceAssert(`${mode}-a`, 'field', ['字段A', 'A甲']);
+      await convergenceAssert(`${mode}-b`, 'field', ['字段B已改名', 'B甲']);
+    }
+    await convergenceAssert(`${mode}-name`, 'data', ['--local-storage', 'e2et_convergence', '--path', 'fields.b.name', '--equals', '"字段B已改名"']);
+  }
+
+  await useConvergenceMode(false);
+  const dateLoad = await convergenceLoad(convergencePage, `${origin}/contract-convergence?mode=native`);
+  await invoke('convergence-date-fill-a', ['page', 'fill', '-s', convergenceSid, 'label=日期', '2026-11-30', '--intent', '日期甲', '--group', 'convergence']);
+  await invoke('convergence-date-fill-b', ['page', 'fill', '-s', convergenceSid, 'label=日期', '2026-12-01', '--intent', '日期乙', '--group', 'convergence']);
+  const dateEnd = (await convergenceAfter(dateLoad.loadId)).last;
+  assert.equal(dateEnd.fields.date.value, '2026-12-01');
+  await convergenceAssert('date-value', 'field', ['日期', '2026-12-01']);
+  const templateFill = await invoke('convergence-date-template', ['page', 'fill', '-s', convergenceSid, 'label=日期', '', '--value-template', '${date:YYYY-MM-DD}', '--save-as', 'today', '--intent', '日期模板', '--group', 'convergence']);
+  assert.match(templateFill.saved.value, /^\d{4}-\d{2}-\d{2}$/);
+  await convergenceAssert('date-template', 'field', ['日期', '--value-ref', 'today']);
+  assert.equal((await invoke('convergence-stop', ['session', 'stop', '-s', convergenceSid])).result, 'fail');
+  sessions.delete(convergenceSid);
+  const convergenceReport = await invoke('convergence-report', ['report', '-s', convergenceSid]);
+  assert.equal(convergenceReport.conclusion, 'FAIL');
+  const convergenceFacts = readJson(convergenceReport.json);
+  assert.equal(convergenceFacts.result, 'FAIL');
+  const visibilityFacts = convergenceFacts.cases[0].events
+    .filter(item => item.type === 'assert' && (item.kind === 'visible' || item.kind === 'absent'));
+  assert.deepEqual(visibilityFacts.map(item => [item.kind, item.status]), [
+    ['visible', 'pass'],
+    ['absent', 'pass'],
+    ['absent', 'pass'],
+    ['absent', 'pass'],
+    ['absent', 'fail'],
+    ['visible', 'fail'],
+  ]);
+  assert.deepEqual(visibilityFacts[1].actual, { resolved: true, visible: false });
+  assert.deepEqual(visibilityFacts[2].actual, { resolved: true, visible: false });
+  assert.deepEqual(visibilityFacts[3].actual, { resolved: false });
+  receipt.convergence = {
+    native_load_id: nativeA.loadId,
+    aria_load_id: ariaA.loadId,
+    date_load_id: dateLoad.loadId,
+    report: convergenceReport,
+  };
 
   // 校准 assert.false：exit 0 不代表断言通过，且使用独立会话。
+  const falseBefore = await observations();
   const falseSid = (await invoke('false-session-start', ['session', 'start', '--auth', 'imported', '--browser', 'managed'])).session_id;
   sessions.add(falseSid);
   await invoke('false-open', ['page', 'open', '-s', falseSid, `${origin}/contract-beta-actions`, '--intent', '打开负断言夹具', '--group', 'false']);
@@ -663,7 +901,7 @@ async function main() {
   assert.equal(falseCheck.actualStatus, 'present');
   assert.equal(falseCheck.resolvedExpected, '点击1;trusted:true');
   assert.match(falseCheck.actual, /点击0;trusted:false/);
-  assert.equal((await observations()).length, 0);
+  await delta(falseBefore, 0);
 
   const badStates = [
     { name: 'missing', file: path.join(privateDir, 'missing.json'), error: /登录态文件读取失败/ },
@@ -727,7 +965,7 @@ async function main() {
   const fill = await page('native-template', 'fill', ['css=#name-input', '', '--value-template', 'pkg-${random}', '--save-as', 'pkgName', '--intent', '生成本次输入'], 'native');
   assert.match(fill.saved.value, /^pkg-.+/);
   assert.equal(typeof fill.action_id, 'string');
-  await page('native-ref', 'type', ['css=#desc-input', '', '--value-ref', 'pkgName', '--intent', '消费本次输入'], 'native');
+  await page('native-ref', 'fill', ['css=#desc-input', '', '--value-ref', 'pkgName', '--mode', 'type', '--intent', '消费本次输入'], 'native');
   await page('native-blur', 'press', ['Tab', '--intent', '输入失焦'], 'native');
   await check('native-name', 'field', ['商品名称', '--value-from-action', fill.action_id], 'native');
   await check('native-description', 'field', ['工具描述', '--value-ref', 'pkgName'], 'native');
@@ -811,7 +1049,7 @@ async function main() {
   await secondPage('native-open', 'open', [`${origin}/`, '--intent', '打开原生输入夹具'], 'native');
   await invoke('second-native-state', ['page', 'state', '-s', secondSid]);
   const secondFill = await secondPage('native-template', 'fill', ['css=#name-input', '', '--value-template', 'pkg-${random}', '--save-as', 'pkgName', '--intent', '生成本次输入'], 'native');
-  await secondPage('native-ref', 'type', ['css=#desc-input', '', '--value-ref', 'pkgName', '--intent', '消费本次输入'], 'native');
+  await secondPage('native-ref', 'fill', ['css=#desc-input', '', '--value-ref', 'pkgName', '--mode', 'type', '--intent', '消费本次输入'], 'native');
   await secondPage('native-blur', 'press', ['Tab', '--intent', '输入失焦'], 'native');
   await secondCheck('native-name', 'field', ['商品名称', '--value-from-action', secondFill.action_id], 'native');
   await secondCheck('native-description', 'field', ['工具描述', '--value-ref', 'pkgName'], 'native');
@@ -898,57 +1136,53 @@ async function main() {
   assert.equal(checked.passed, true);
   assert.deepEqual(checked.failures, []);
   assert.deepEqual(checked.skipped, []);
-  const judged = await invoke('judge', ['judge', irFile]);
-  assert.equal(judged.regressible, true);
-  assert.deepEqual(judged.reasons, []);
+  assert.equal(checked.regressible, true);
+  assert.deepEqual(checked.reasons, []);
+  await invoke('judge-removed', ['judge', irFile], { code: 2, error: 'USAGE' });
   receipt.ir = { path: irFile, sha256: irSha, steps: ir.steps.length, assertions: checks.length };
 
-  // land 的所有 auth 负例在初次落库前执行，避免 ALREADY_EXISTS 抢先拒绝。
-  for (const verb of ['verify', 'land']) {
-    await rejected(`${verb}-empty-state`, [verb, irFile, '--auth', 'imported', '--browser', 'managed', '--auth-state', ''], { code: 2, error: 'USAGE' }, path.join(workRoot, 'workspace', 'verify', `${caseName}-${verb}-empty`));
-    await rejected(`${verb}-profile-state`, [verb, irFile, '--auth', 'profile', '--browser', 'chrome', '--auth-state', state], { code: 2, error: 'USAGE' }, path.join(workRoot, 'workspace', 'verify', `${caseName}-${verb}-conflict`));
-    for (const bad of badStates) await rejected(`${verb}-${bad.name}`, [verb, irFile, '--auth', 'imported', '--browser', 'managed', '--auth-state', bad.file], { code: 1, error: 'TEST_FAILED' }, path.join(workRoot, 'workspace', 'verify', `${caseName}-${verb}-${bad.name}`), bad.error);
+  // save 的所有 auth 负例在初次落库前执行，避免 ALREADY_EXISTS 抢先拒绝。
+  for (const [verb, save] of [['verify', []], ['save', ['--save']]]) {
+    await rejected(`${verb}-empty-state`, [verb === 'save' ? 'verify' : verb, irFile, ...save, '--auth', 'imported', '--browser', 'managed', '--auth-state', ''], { code: 2, error: 'USAGE' }, path.join(workRoot, 'workspace', 'verify', `${caseName}-${verb}-empty`));
+    await rejected(`${verb}-profile-state`, [verb === 'save' ? 'verify' : verb, irFile, ...save, '--auth', 'profile', '--browser', 'chrome', '--auth-state', state], { code: 2, error: 'USAGE' }, path.join(workRoot, 'workspace', 'verify', `${caseName}-${verb}-conflict`));
+    for (const bad of badStates) await rejected(`${verb}-${bad.name}`, [verb === 'save' ? 'verify' : verb, irFile, ...save, '--auth', 'imported', '--browser', 'managed', '--auth-state', bad.file], { code: 1, error: 'TEST_FAILED' }, path.join(workRoot, 'workspace', 'verify', `${caseName}-${verb}-${bad.name}`), bad.error);
   }
   const auth = ['--auth', 'imported', '--browser', 'managed', '--auth-state', state, '--acceptance', acceptanceFile];
   const skipBefore = await observations();
-  const skipped = await invoke('verify-skip-test', ['verify', irFile, '--skip-test', ...auth]);
-  assert.equal(skipped.status, 'skipped');
-  assert.equal(skipped.report.json, undefined);
-  assert.equal(skipped.report.playwright_html, undefined);
-  assert(!fs.existsSync(path.join(skipped.run_dir, 'report.json')), 'Skipped run fabricated a Playwright report');
-  assert.equal(fileSha(skipped.ir_snapshot), irSha);
-  const skipFacts = reportFacts(skipped.run_dir, skipped.report);
-  assert.equal(skipFacts.report.result, 'BLOCKED');
-  assert.equal(skipFacts.report.cases[0].run.status, 'BLOCKED');
-  assert.deepEqual(skipFacts.report.cases[0].steps, []);
-  assert.deepEqual(skipFacts.report.cases[0].images, []);
-  assert(!skipFacts.report.cases[0].events.some(event => event.executed === true || event.type === 'action' || event.type === 'assert'));
-  assert.equal(skipFacts.report.cases[0].acceptanceCoverage.bound, 0);
-  assert.equal(skipFacts.report.cases[0].acceptanceCoverage.total, 12);
-  receipt.reports.push({ run_dir: skipped.run_dir, status: 'skipped', ...skipFacts.evidence });
+  await rejected('verify-skip-test-removed', ['verify', irFile, '--skip-test', ...auth], { code: 2, error: 'USAGE' },
+    path.join(workRoot, 'workspace', 'verify', `${caseName}-skip-test-removed`));
   await delta(skipBefore, 0);
   intactCase();
+  const forceUsageBefore = await observations();
+  await rejected('force-without-save', ['verify', irFile, ...auth, '--force'], { code: 2, error: 'USAGE' },
+    path.join(workRoot, 'workspace', 'verify', `${caseName}-force-without-save`));
+  await delta(forceUsageBefore, 0);
+  intactCase();
   const verified = await replay('verify', ['verify', irFile, ...auth]);
+  assert(!fs.existsSync(caseRoot), 'verify without --save wrote the case library');
+  receipt.verify_without_save = { run_dir: verified.run_dir, case_root_exists: false,
+    bytes: Object.fromEntries(['json', 'html', 'facts_json', 'facts_archive', 'report_html', 'run_receipt'].map(key => [key, fileSha(verified[key])])) };
   assert.notEqual(verified.fields['商品名称'], fill.saved.value, 'Replay reused the recorded literal');
   const firstNegative = await fetch(`${origin}/fixture-mode`, { method: 'POST', body: '{"negative":true,"category_noop":false}' });
   assert.equal(firstNegative.status, 200);
   assert.deepEqual(await firstNegative.json(), { negative: true, category_noop: false });
-  await rejected('land-first-failure', ['land', irFile, ...auth], { code: 1, error: 'TEST_FAILED' },
-    path.join(workRoot, 'workspace', 'verify', `${caseName}-first-land-failure`), undefined, 1);
+  await rejected('save-first-failure', ['verify', irFile, '--save', ...auth], { code: 1, error: 'TEST_FAILED' },
+    path.join(workRoot, 'workspace', 'verify', `${caseName}-first-save-failure`), undefined, 1);
   const restoredMode = await fetch(`${origin}/fixture-mode`, { method: 'POST', body: '{"negative":false,"category_noop":false}' });
   assert.equal(restoredMode.status, 200);
   assert.deepEqual(await restoredMode.json(), { negative: false, category_noop: false });
-  const landBefore = await observations();
-  const landed = await invoke('land', ['land', irFile, ...auth]);
-  assert.equal(landed.status, 'landed');
-  assert.equal(landed.case_root, caseRoot);
+  const saveBefore = await observations();
+  const saved = await invoke('save', ['verify', irFile, '--save', ...auth]);
+  assert.equal(saved.status, 'landed');
+  assert.equal(saved.case_root, caseRoot);
   savedManifest = manifest(caseRoot);
+  const firstSavedManifest = savedManifest;
   assert.equal(savedManifest[`${caseName}.ir.json`], irSha);
-  assert.equal(landed.verification.status, 'passed');
-  assert.equal(fileSha(landed.verification.ir_snapshot), irSha);
-  assert.equal(fileSha(landed.verification.test_ts), savedManifest[path.join('__tests__', `${caseName}.test.ts`)]);
-  nativeReport(landed.verification.run_dir, landed.verification.report, 'passed');
-  await delta(landBefore, 1);
+  assert.equal(saved.verification.status, 'passed');
+  assert.equal(fileSha(saved.verification.ir_snapshot), irSha);
+  assert.equal(fileSha(saved.verification.test_ts), savedManifest[path.join('__tests__', `${caseName}.test.ts`)]);
+  nativeReport(saved.verification.run_dir, saved.verification.report, 'passed');
+  await delta(saveBefore, 1);
   receipt.saved = { root: caseRoot, sha256: savedManifest };
   intactCase();
   for (const childEnv of [{}, { E2ET_HOME: undefined }]) {
@@ -959,6 +1193,7 @@ async function main() {
   }
   assert(!fs.existsSync(path.join(workRoot, 'library')), 'E2ET_HOME redirected the personal library');
   await replay('case-run', ['case', 'run', caseName, ...auth]);
+  assert.deepEqual(manifest(caseRoot), firstSavedManifest, 'case run changed saved bytes');
   assert(!fs.existsSync(defaultOutput), 'Default output already exists');
   defaultOutputOwned = true;
   const defaultProof = await replay('case-run-default', ['case', 'run', caseName, ...auth, '--output', defaultOutput], { E2ET_HOME: undefined });
@@ -985,10 +1220,13 @@ async function main() {
   const negativeMode = await fetch(`${origin}/fixture-mode`, { method: 'POST', body: '{"negative":true,"category_noop":false}' });
   assert.equal(negativeMode.status, 200);
   assert.deepEqual(await negativeMode.json(), { negative: true, category_noop: false });
+  const forceFailureBefore = manifest(caseRoot);
   const negativeOutput = path.join(workRoot, 'workspace', 'verify', `${caseName}-negative`);
   await rejected('case-negative', ['case', 'run', caseName, ...auth], { code: 1, error: 'TEST_FAILED' }, negativeOutput, undefined, 1);
-  await rejected('land-force-failure', ['land', irFile, ...auth, '--force'], { code: 1, error: 'TEST_FAILED' },
+  await rejected('save-force-failure', ['verify', irFile, '--save', ...auth, '--force'], { code: 1, error: 'TEST_FAILED' },
     path.join(workRoot, 'workspace', 'verify', `${caseName}-force-failure`), undefined, 1);
+  assert.deepEqual(manifest(caseRoot), forceFailureBefore, 'Failed forced save changed old bytes');
+  receipt.save_force_failure = { before: forceFailureBefore, after: manifest(caseRoot) };
   intactCase();
   assert(replayNames.size >= 2 && replayOptions.size >= 2, 'Missing independent dynamic replays');
   receipt.status = 'passed';
@@ -1027,6 +1265,7 @@ try {
     if (!fs.existsSync(archived)) fs.cpSync(defaultOutput, path.join(artifacts, 'default-root-failure'), { recursive: true, filter: file => path.basename(file) !== 'node_modules' });
     fs.rmSync(defaultOutput, { recursive: true });
   }
+  if (fs.existsSync(childHome)) fs.rmSync(childHome, { recursive: true });
   fs.rmSync(privateDir, { recursive: true, force: true });
   if (process.exitCode) receipt.status = 'failed';
   writeReceipt();

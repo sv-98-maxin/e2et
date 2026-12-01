@@ -42,7 +42,7 @@ export interface VerifyData {
   ir_snapshot: string;
   test_ts: string;
   run_dir: string;
-  status: 'skipped' | 'passed';
+  status: 'passed';
   runtime?: { e2et_version: string; playwright_version: string; source: 'bundled' };
   report?: { kind: 'replay'; json?: string; html: string; facts_json: string; playwright_html?: string };
 }
@@ -75,7 +75,7 @@ function readPlaywrightVersion(resolver: NodeRequire): string {
 export async function verifyCase(
   environment: VerificationEnvironment,
   snapshot: CaseSnapshot,
-  options: { skip: boolean; output?: string; replay: ReplaySelection; acceptance?: AcceptanceInput },
+  options: { output?: string; replay: ReplaySelection; acceptance?: AcceptanceInput },
 ): Promise<OperationResult<VerifyData>> {
   const verifyRoot = path.resolve(e2etRoot(environment.env), 'workspace', 'verify');
   const parent = path.resolve(options.output ?? verifyRoot);
@@ -107,7 +107,7 @@ export async function verifyCase(
   });
   const writeFinalReport = (): ReportData => {
     run.endedAt = Date.now();
-    const original = options.skip ? { tests: [] as ReplayTestResult[], errors: [], blockedErrors: [] } : readFinalPlaywright(reportJson, runDir);
+    const original = readFinalPlaywright(reportJson, runDir);
     finalReport = finalizeReport({
       tests: original.tests, run, exitCode: code, errors: [...original.errors, ...errors],
       blockedErrors: [...original.blockedErrors, ...blockedErrors], acceptance,
@@ -146,13 +146,6 @@ export async function verifyCase(
     fs.mkdirSync(fixtureDir, { recursive: true });
     for (const [name, bytes] of snapshot.fixtures) fs.writeFileSync(path.join(fixtureDir, name), bytes);
     acceptance = freezeAcceptance(options.acceptance, runDir);
-    if (options.skip) {
-      writeFinalReport();
-      return { ok: true, data: {
-        case: caseData, ir: snapshot.ir.name, ir_snapshot: irPath, test_ts: testPath, run_dir: runDir,
-        status: 'skipped', report: { kind: 'replay', html: reportHtml, facts_json: factsJson },
-      } };
-    }
     const cliPackageRoot = packageRoot();
     if (!cliPackageRoot) return failRun(environmentError('ENV_UNAVAILABLE', '无法定位 CLI 包根', '重新安装 e2et 后重试'));
     const cliRequire = createRequire(path.join(cliPackageRoot, 'package.json'));

@@ -146,7 +146,7 @@ export async function landCase(
   }
 
   try {
-    const verification = await verifyCase(environment, snapshot, { skip: false, output: options.output, replay: options.replay, acceptance: options.acceptance });
+    const verification = await verifyCase(environment, snapshot, { output: options.output, replay: options.replay, acceptance: options.acceptance });
     if (!verification.ok) return verification;
     const raced = inspectExistingCaseDir(targetRoot);
     if (isLoadFailure(raced)) return validation(raced.load_error.code, raced.load_error.message, raced.load_error.hint);

@@ -277,7 +277,7 @@ export type Check = z.infer<typeof CheckSchema>;
 
 export const ActionKind = z.enum([
   'open', 'click', 'double_click', 'type', 'fill', 'press', 'select', 'choose',
-  'date', 'category', 'upload', 'fill_form', 'hover', 'scroll',
+  'category', 'upload', 'fill_form', 'hover', 'scroll',
   'switch_tab', 'back', 'refresh',
 ]);
 export type Action = z.infer<typeof ActionKind>;
@@ -318,7 +318,6 @@ export const StepSchema = z.object({
   if (s.action === 'fill_form') {
     const args = (s.args ?? {}) as Record<string, unknown>;
     const fields = args.fields;
-    const fieldLocators = args.field_locators;
     if (typeof fields === 'object' && fields !== null && !Array.isArray(fields)) {
       for (const [fieldKey, fieldValue] of Object.entries(fields)) {
         if (!ValueSchema.safeParse(fieldValue).success) {
@@ -326,10 +325,13 @@ export const StepSchema = z.object({
         }
       }
     }
-    if (typeof fieldLocators === 'object' && fieldLocators !== null && !Array.isArray(fieldLocators)) {
-      for (const [locatorKey, locatorValue] of Object.entries(fieldLocators)) {
-        if (!LocatorSchema.safeParse(locatorValue).success) {
-          ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['args', 'field_locators', locatorKey], message: `fill_form field_locators["${locatorKey}"] 不是合法 Locator` });
+    for (const mapKey of ['field_preflight_locators', 'field_locators']) {
+      const locators = args[mapKey];
+      if (typeof locators === 'object' && locators !== null && !Array.isArray(locators)) {
+        for (const [locatorKey, locatorValue] of Object.entries(locators)) {
+          if (!LocatorSchema.safeParse(locatorValue).success) {
+            ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['args', mapKey, locatorKey], message: `fill_form ${mapKey}["${locatorKey}"] 不是合法 Locator` });
+          }
         }
       }
     }

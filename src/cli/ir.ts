@@ -1,8 +1,8 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { buildIr } from '../ir/build.js';
-import { checkIrFile, checkIr } from '../ir/check.js';
-import { judgeIrFile, judgeIr } from '../ir/judge.js';
+import { judgeIr } from '../ir/judge.js';
+import { readTrace, parseTrace } from '../ir/trace-reader.js';
 import { renderIR } from '../render/render.js';
 import { irDigest, testDigest } from '../render/render.js';
 import { e2etRoot } from '../daemon/session-meta.js';
@@ -45,26 +45,23 @@ async function irBuild(d: Deps, argv: string[]): Promise<number> {
 async function irCheck(d: Deps, argv: string[]): Promise<number> {
   const { values, errors } = parseArgs(argv, getArgs('ir', 'check'));
   if (errors.length) return emitError(d, 'USAGE', errors.join('; '), undefined, EXIT_USAGE);
-  const irFile = values['ir-file'];
-  if (!fs.existsSync(irFile)) {
-    return emitError(d, 'NOT_FOUND', `IR 文件不存在: ${irFile}`, undefined, EXIT_VALIDATION);
-  }
+  const snapshot = loadStaticCase(values['ir-file']);
+  if (!('ir' in snapshot)) return emitError(d, snapshot.load_error.code, snapshot.load_error.message, snapshot.load_error.hint, EXIT_VALIDATION);
   const traceSession = values['--trace'];
-  const result = checkIrFile(irFile, traceSession ? { sessionId: traceSession } : {});
-  if (!result.passed) return emitError(d, 'CHECK_FAILED', `ir check 失败（${result.failures.length} 条）`, JSON.stringify(result.failures, null, 2), EXIT_VALIDATION);
-  return emitOk(d, { passed: true, failures: [], skipped: result.skipped });
-}
-
-export async function handleJudge(d: Deps, argv: string[]): Promise<number> {
-  const { values, errors } = parseArgs(argv, getArgs('judge'));
-  if (errors.length) return emitError(d, 'USAGE', errors.join('; '), undefined, EXIT_USAGE);
-  const irFile = values['ir-file'];
-  if (!fs.existsSync(irFile)) {
-    return emitError(d, 'NOT_FOUND', `IR 文件不存在: ${irFile}`, undefined, EXIT_VALIDATION);
+  let trace: ReturnType<typeof parseTrace> | undefined;
+  if (traceSession !== undefined) {
+    try {
+      const events = readTrace(traceSession);
+      if (!events) return emitError(d, 'CHECK_FAILED', `关联 trace 不存在: ${traceSession}`, undefined, EXIT_VALIDATION);
+      trace = parseTrace(events);
+    } catch (error) {
+      return emitError(d, 'CHECK_FAILED', 'trace 读取失败', (error as Error).message, EXIT_VALIDATION);
+    }
   }
-  const result = judgeIrFile(irFile);
+  const result = judgeIr(snapshot.ir, { trace });
+  if (!result.checked.passed || result.checked.skipped.length) return emitError(d, 'CHECK_FAILED', 'ir check 未通过', JSON.stringify(result), EXIT_VALIDATION);
   if (!result.regressible) return emitError(d, 'JUDGE_REJECTED', `judge 判拒（${result.reasons.length} 条）`, JSON.stringify(result.reasons, null, 2), EXIT_VALIDATION);
-  return emitOk(d, { regressible: true, reasons: [] });
+  return emitOk(d, { ...result.checked, regressible: result.regressible, reasons: result.reasons });
 }
 
 export async function handleRender(d: Deps, argv: string[]): Promise<number> {

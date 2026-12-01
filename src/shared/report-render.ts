@@ -23,33 +23,19 @@ export function renderReportHtml(data: ReportData): string {
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <title>${escapeHtml(projected.title)}</title><style>${reportStyles}</style></head><body>
 <a class="skip" href="#center">跳到报告正文</a>
-<header id="top" class="top">
-  <div class="top-row">
-    <div class="title-block"><span class="brand">e2et · 验收记录</span><h1 class="top-title">${escapeHtml(projected.title)}</h1></div>
-    <div class="top-actions"><button id="nav-toggle" class="nav-toggle" type="button" aria-expanded="false" aria-controls="directory">场景目录</button><button id="theme" type="button">主题</button></div>
-  </div>
-  <div class="top-meta"><span id="execution" class="row"></span><span id="coverage" class="row"></span><span id="counts"></span><span class="muted">环境 ${escapeHtml(projected.env || '未记录')} · ${projected.mocked ? 'Mock 开启' : 'Mock 未开启'}</span><span id="boundary" class="boundary"></span></div>
-</header>
-<div id="directory" class="directory"><div class="directory-head"><span>场景目录</span><label class="sr-only" for="search">搜索场景</label><input id="search" type="search" placeholder="搜索场景 / 状态"></div><nav id="scenarios" class="scenarios" aria-label="场景目录"></nav></div>
-<main id="center" class="report" tabindex="-1">
-  <section id="cases-section" class="cases-section" aria-label="用例列表"><div class="section-head"><div><h2>用例列表</h2><p>点击用例查看执行步骤与证据。</p></div><span id="case-count" class="small muted"></span></div><div id="cases" class="cases"></div></section>
-  <section class="overview" aria-label="验证范围"><div class="overview-main">
-    <div id="case-actions" class="case-actions" aria-label="当前用例操作">
-      <div class="row"><span id="case-status" class="badge"></span><span id="case-name" class="case-current-name"></span></div>
-      <div class="row"><button id="flow-replay" type="button" class="run-link" hidden>全流程回放</button><button id="run-info" type="button" class="run-link">运行信息</button><button id="raw-trace" type="button" class="run-link">原始 trace</button></div>
+<header id="top" class="top"><div class="brand">e2et <span>/</span> 验收报告 <span id="report-time" class="report-time"></span><button id="theme" type="button" class="quiet-button">切换主题</button></div><div class="title-row"><h1>${escapeHtml(projected.title)}</h1><span id="case-count" class="small muted"></span></div><div class="top-meta"><span id="execution" class="row"></span><span id="coverage" class="row"></span><span id="counts"></span><span id="boundary" class="boundary"></span></div></header>
+<div class="case-shell">
+  <aside id="directory" class="directory" aria-label="用例目录"><div class="directory-head"><h2>用例目录</h2><label class="sr-only" for="search">搜索用例</label></div><input id="search" type="search" placeholder="搜索用例" aria-label="搜索用例"><nav id="scenarios" class="scenarios" aria-label="验收场景"></nav><nav id="cases" class="cases" aria-label="选择用例"></nav><label class="mobile-case-picker" for="case-picker">当前用例<select id="case-picker"></select></label></aside>
+  <main id="center" class="report" tabindex="-1">
+    <section class="overview" aria-label="当前用例"><div class="title-row"><div><span class="eyebrow">当前用例</span><h2 id="case-name" class="case-current-name"></h2></div><div class="header-actions"><span id="environment" class="environment"></span><button id="flow-replay" type="button" class="secondary-button" aria-controls="replay-section" aria-expanded="false">全流程回放</button></div></div><div class="page-url"><span>被测页面</span><a id="page-link" target="_blank" rel="noopener noreferrer"></a></div><div id="case-meta" class="case-overview-meta"></div><div id="context" class="context"></div></section>
+<section id="case-conclusion" class="case-conclusion" aria-label="当前用例结论"><span id="case-status" class="badge"></span></section>
+    <div id="check-workspace" class="check-workspace"><section id="checks-section" class="plan-section" aria-label="验收清单"><div class="section-head"><div><h2>验收清单</h2><p>期望与实测放在一起，逐项判断；点击一项查看证据。</p></div><span id="check-count" class="small muted"></span></div><div class="check-header" aria-hidden="true"><span>验收项</span><span>期望</span><span>实测</span><span>结果</span></div><div id="checks" class="checks"></div></section>
+      <aside class="evidence" aria-label="选中项证据"><div class="evidence-heading"><h2>证据详情</h2><span id="evidence-index" class="small muted"></span></div><div id="evidence-context" class="evidence-context"></div><div id="evidence-tabs" class="evidence-tabs" role="tablist" aria-label="证据类型" hidden><button id="evidence-tab-compare" type="button" role="tab" aria-controls="evidence-panel" aria-selected="true">字段对照</button><button id="evidence-image" type="button" role="tab" aria-controls="evidence-panel" aria-selected="false">页面截图</button><button id="evidence-tab-raw" type="button" role="tab" aria-controls="evidence-panel" aria-selected="false">原始记录</button></div><div id="evidence-panel" class="evidence-panel" role="tabpanel" aria-labelledby="evidence-tab-compare"></div></aside>
     </div>
-    <div id="context" class="context"></div>
-  </div><span id="scope-status"></span></section>
-  <section id="checks-section" class="plan-section" aria-label="验收计划">
-    <div class="section-head"><div><h2>验收计划</h2><p>每条需求一行：期望 · 实测 · 对应步骤；点一行查看该步骤与截图。</p></div><span id="check-count" class="small muted"></span></div>
-    <div id="checks" class="checks"></div>
-  </section>
-  <section class="process" aria-label="执行步骤">
-    <div class="section-head"><div><h2>执行步骤</h2><p>按执行顺序平铺：每步结果、截图与接口证据。</p></div></div>
-    <div id="steps" class="steps"></div>
-  </section>
-</main>
-<dialog id="dialog" aria-labelledby="dialog-title"><div class="row between"><h2 id="dialog-title"></h2><button id="dialog-close" type="button">关闭 · Esc</button></div><div id="dialog-body" class="dialog-body"></div></dialog>
+    <section id="replay-section" class="replay-section" aria-label="全流程回放" hidden><div class="section-head"><div><h2>全流程回放</h2><p id="replay-case-name"></p></div><button id="close-replay" type="button" class="secondary-button">返回验收清单</button></div><div class="replay-layout"><div id="player-home" class="player-home"></div><nav id="replay-chapters" class="replay-chapters" aria-label="回放步骤"></nav></div><details id="steps-detail" class="process"><summary>执行明细</summary><div class="section-head"><p>按发生顺序保留动作与检查；截图与接口证据收在各步骤内。</p></div><div id="steps" class="steps"></div></details></section>
+  </main>
+</div>
+<dialog id="dialog" aria-labelledby="dialog-title"><div id="preview-surface" class="preview-surface"><div class="dialog-heading"><h2 id="dialog-title"></h2><button id="dialog-close" class="dialog-close" type="button" aria-label="关闭" title="关闭"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div><div id="dialog-body" class="dialog-body"></div></div></dialog>
 <noscript><p class="alert">此离线报告需要启用 JavaScript 才能核对事件、图片和验收检查。</p></noscript>
 <script id="report-data" type="application/json">${json}</script><script>${reportClientScript}</script></body></html>`;
 }

@@ -139,6 +139,11 @@ function guardWriteTarget(leaf: WriteTarget): 'text' | 'native' {
   throw new Error('NOT_INTERACTABLE: 此原生 input 类型不支持值输入');
 }
 
+/** 全字段预检只解析并核可写叶，不聚焦、不选中、不输入。 */
+export function checkWriteTarget(root: Element): 'text' | 'native' {
+  return guardWriteTarget(resolveWriteTarget(root));
+}
+
 export function assertWriteReady(leaf: WriteTarget): 'text' | 'native' {
   const kind = guardWriteTarget(leaf);
   const root = leaf.getRootNode();
@@ -188,11 +193,17 @@ export function readWriteTarget(leaf: WriteTarget): string {
 }
 
 const writeGuardSource = `const guardWriteTarget = (${guardWriteTarget.toString()}); const assertWriteReady = (${assertWriteReady.toString()});`;
+const checkWriteTargetSource = `const resolveWriteTarget = (${resolveWriteTarget.toString()}); const guardWriteTarget = (${guardWriteTarget.toString()});`;
+export const CHECK_WRITE_TARGET_FN = `function () { ${checkWriteTargetSource} return (${checkWriteTarget.toString()})(this); }`;
 export const RESOLVE_WRITE_TARGET_FN = `function () { return (${resolveWriteTarget.toString()})(this); }`;
 export const PREPARE_WRITE_TARGET_FN = `function () { ${writeGuardSource} return (${prepareWriteTarget.toString()})(this); }`;
 export const ASSERT_WRITE_READY_FN = `function () { ${writeGuardSource} return assertWriteReady(this); }`;
 export const WRITE_NATIVE_VALUE_FN = `function (value) { ${writeGuardSource} return (${writeNativeValue.toString()})(this, value); }`;
 export const READ_WRITE_TARGET_FN = `function () { return (${readWriteTarget.toString()})(this); }`;
+
+export function checkWriteTargetEval(): (root: Element) => 'text' | 'native' {
+  return new Function('root', `${checkWriteTargetSource} return (${checkWriteTarget.toString()})(root);`) as (root: Element) => 'text' | 'native';
+}
 
 export function prepareWriteTargetEval(): (leaf: WriteTarget) => 'text' | 'native' {
   return new Function('leaf', `${writeGuardSource} return (${prepareWriteTarget.toString()})(leaf);`) as (leaf: WriteTarget) => 'text' | 'native';

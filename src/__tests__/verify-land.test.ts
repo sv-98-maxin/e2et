@@ -1,4 +1,4 @@
-/** 本地个人库、render 纯编译、verify 完整证据与 land 原子发布；浏览器执行器只用既有 DI。 */
+/** 本地个人库、verify --compile-only 纯编译、verify 完整证据与 --save 原子发布；浏览器执行器只用既有 DI。 */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
@@ -11,6 +11,9 @@ import * as packageVersion from '../package-version.js';
 import { irDigest, renderIR, testDigest } from '../render/render.js';
 import { type IRv2, type Step } from '../ir/schema.js';
 import { loadStaticCase } from '../cases/snapshot.js';
+import * as snapshotModule from '../cases/snapshot.js';
+import * as judgeModule from '../ir/judge.js';
+import * as checkModule from '../ir/check.js';
 
 vi.mock('node:fs', async importOriginal => {
   const actual = await importOriginal<typeof fs>();
@@ -158,23 +161,29 @@ afterEach(() => {
   fs.rmSync(home, { recursive: true, force: true });
 });
 
-describe('render / verify / land 分层', () => {
+describe('verify / --compile-only / --save 分层', () => {
   it('缺少或改写 homeDir 时在 dispatch 前拒绝，禁止写真实 HOME', async () => {
     await expect(dispatch(['case', 'list'], { ...deps, homeDir: undefined })).rejects.toThrow('homeDir');
-    await expect(dispatch(['land', source], { ...deps, homeDir: path.join(home, 'other') })).rejects.toThrow('homeDir');
+    await expect(dispatch(['verify', source, '--save'], { ...deps, homeDir: path.join(home, 'other') })).rejects.toThrow('homeDir');
     expect(fs.existsSync(library)).toBe(false);
   });
-  it('render 静态纯编译；verify 完整门禁；land 写固定个人库', async () => {
-    expect(await dispatch(['render', source, '--output', path.join(home, 'render')], deps)).toBe(0);
+  it('verify --compile-only 静态纯编译；verify 完整门禁；--save 写固定个人库', async () => {
+    writeOldCase('library-before-verify');
+    expect(await dispatch(['verify', source, '--compile-only', '--output', path.join(home, 'render')], deps)).toBe(0);
     expect(envelope().data).toMatchObject({ status: 'compiled', replay: 'not_run' });
-    expect(await dispatch(['verify', source, '--skip-test'], deps)).toBe(0);
-    expect(envelope().data.status).toBe('skipped');
-    expect(await dispatch(['land', source], deps)).toBe(0);
+    const runner = vi.fn(passingRunner);
+    deps.playwrightRunner = runner;
+    expect(await dispatch(['verify', source], deps)).toBe(0);
+    expect(runner).toHaveBeenCalledTimes(1);
+    expect(envelope().data.status).toBe('passed');
+    expect(fs.readFileSync(target('test'), 'utf8')).toBe('library-before-verify');
+    expect(await dispatch(['verify', source, '--save', '--force'], deps)).toBe(0);
+    expect(runner).toHaveBeenCalledTimes(2);
     expect(envelope().data).toMatchObject({ status: 'landed', case_root: targetRoot() });
     expect(fs.readFileSync(target('ir'))).toEqual(fs.readFileSync(source));
     expect(fs.readFileSync(target('test'))).toEqual(expectedTest());
   });
-  it.each(['failed-action', 'failed-assert', 'timeout', 'mock', 'missing-ref', 'missing-action'])('%s：render 只看静态 IR，verify/land 拒绝', async (defect) => {
+  it.each(['failed-action', 'failed-assert', 'timeout', 'mock', 'missing-ref', 'missing-action'])('%s：compile-only 只看静态 IR，verify/--save 拒绝', async (defect) => {
     if (defect === 'failed-action') events[1].result.ok = false;
     if (defect === 'failed-assert') events[5].pass = false;
     if (defect === 'timeout') events[1].settled_by = [{ kind: 'timeout' }];
@@ -183,41 +192,85 @@ describe('render / verify / land 分层', () => {
     if (defect === 'missing-ref') ir.steps[2].wait = [{ api: { path: '/missing', nav: 1, call_index: 1 } }];
     writeSources();
     const runner = vi.fn(async () => 0); deps.playwrightRunner = runner;
-    expect(await dispatch(['render', source, '--output', path.join(home, 'render')], deps)).toBe(defect === 'missing-ref' ? 1 : 0);
+    expect(await dispatch(['verify', source, '--compile-only', '--output', path.join(home, 'render')], deps)).toBe(defect === 'missing-ref' ? 1 : 0);
     if (defect !== 'missing-ref') expect(envelope().data.status).toBe('compiled');
-    expect(await dispatch(['verify', source, '--skip-test'], deps)).toBe(1);
-    expect(await dispatch(['land', source, '--force'], deps)).toBe(1);
+    expect(await dispatch(['verify', source], deps)).toBe(1);
+    expect(await dispatch(['verify', source, '--save', '--force'], deps)).toBe(1);
     expect(runner).not.toHaveBeenCalled();
     expect(fs.existsSync(targetRoot())).toBe(false);
   });
-  it('缺 trace：render 可用，verify/land 仍拒绝', async () => {
+  it('缺 trace：compile-only 可用，verify/--save 仍拒绝', async () => {
     fs.unlinkSync(traceFile);
-    expect(await dispatch(['render', source, '--output', path.join(home, 'render')], deps)).toBe(0);
-    expect(await dispatch(['verify', source, '--skip-test'], deps)).toBe(1);
+    expect(await dispatch(['verify', source, '--compile-only', '--output', path.join(home, 'render')], deps)).toBe(0);
+    expect(await dispatch(['verify', source], deps)).toBe(1);
     expect(envelope().error.code).toBe('CHECK_FAILED');
-    expect(await dispatch(['land', source], deps)).toBe(1);
+    expect(await dispatch(['verify', source, '--save'], deps)).toBe(1);
   });
   it('no-creates 只读用例可编译、验证和落库', async () => {
     delete ir.steps[2].creates;
     writeSources();
-    expect(await dispatch(['render', source, '--output', path.join(home, 'render')], deps)).toBe(0);
-    expect(await dispatch(['verify', source, '--skip-test'], deps)).toBe(0);
-    expect(await dispatch(['land', source], deps)).toBe(0);
+    expect(await dispatch(['verify', source, '--compile-only', '--output', path.join(home, 'render')], deps)).toBe(0);
+    expect(await dispatch(['verify', source], deps)).toBe(0);
+    expect(await dispatch(['verify', source, '--save'], deps)).toBe(0);
   });
-  it('坏 JSON/schema/静态 check 在 render 写入前拒绝', async () => {
+  it('坏 JSON/schema/静态 check 在 compile-only 写入前拒绝', async () => {
     fs.writeFileSync(source, '{broken');
-    expect(await dispatch(['render', source, '--output', path.join(home, 'render')], deps)).toBe(1);
+    expect(await dispatch(['verify', source, '--compile-only', '--output', path.join(home, 'render')], deps)).toBe(1);
     expect(fs.existsSync(path.join(home, 'render/verify-case.test.ts'))).toBe(false);
     fs.writeFileSync(source, JSON.stringify({ schema_version: 99 }));
-    expect(await dispatch(['render', source, '--output', path.join(home, 'render')], deps)).toBe(1);
+    expect(await dispatch(['verify', source, '--compile-only', '--output', path.join(home, 'render')], deps)).toBe(1);
     expect(envelope().error.code).toBe('SCHEMA');
   });
   it('编译头按首个空行完整解析，不因 env 标签超过 4KB 截断', async () => {
     ir.env = 'a'.repeat(5000);
     writeSources();
-    expect(await dispatch(['land', source], deps)).toBe(0);
+    expect(await dispatch(['verify', source, '--save'], deps)).toBe(0);
     expect(await dispatch(['case', 'list'], deps)).toBe(0);
     expect(envelope().data.cases[0].name).toBe('verify-case');
+  });
+});
+
+describe('ir check 完整证据诊断', () => {
+  it('默认 provenance trace → passed/failures/skipped/regressible/reasons 五字段正确', async () => {
+    expect(await dispatch(['ir', 'check', source], deps)).toBe(0);
+    expect(envelope().data).toEqual({ passed: true, failures: [], skipped: [], regressible: true, reasons: [] });
+  });
+
+  it.each(['missing', 'corrupt'])('显式 %s trace 拒绝，不回退 provenance', async (kind) => {
+    const session = kind === 'missing' ? 'not-there' : 's_corrupt';
+    if (kind === 'corrupt') {
+      const corrupt = path.join(home, 'workspace/traces', session, 'trace.jsonl');
+      fs.mkdirSync(path.dirname(corrupt), { recursive: true });
+      fs.writeFileSync(corrupt, '{broken\n');
+    }
+    expect(await dispatch(['ir', 'check', source, '--trace', session], deps)).toBe(1);
+    expect(envelope()).toMatchObject({ ok: false, error: { code: 'CHECK_FAILED' } });
+    expect(envelope().data).toBeUndefined();
+  });
+
+  it('默认 trace 缺失 → CHECK_FAILED，不伪造完整校验通过', async () => {
+    fs.unlinkSync(traceFile);
+    expect(await dispatch(['ir', 'check', source], deps)).toBe(1);
+    expect(envelope()).toMatchObject({ ok: false, error: { code: 'CHECK_FAILED' } });
+    expect(envelope().data).toBeUndefined();
+  });
+
+  it('mock trace → CHECK_FAILED 门禁不通过', async () => {
+    events.splice(1, 0, { t: 'mock', op: 'add' });
+    writeSources();
+    expect(await dispatch(['ir', 'check', source], deps)).toBe(1);
+    expect(envelope()).toMatchObject({ ok: false, error: { code: 'JUDGE_REJECTED' } });
+    expect(envelope().error.hint).toContain('mock');
+    expect(envelope().data).toBeUndefined();
+  });
+
+  it('失败断言 trace → CHECK_FAILED 门禁不通过', async () => {
+    events[5].pass = false;
+    writeSources();
+    expect(await dispatch(['ir', 'check', source], deps)).toBe(1);
+    expect(envelope()).toMatchObject({ ok: false, error: { code: 'JUDGE_REJECTED' } });
+    expect(envelope().error.hint).toContain('失败动作、断言或 timeout');
+    expect(envelope().data).toBeUndefined();
   });
 });
 
@@ -234,22 +287,22 @@ describe('upload 与 fixture 证据', () => {
     fs.writeFileSync(path.join(home, 'workspace/traces/s_verify/blobs', blobSha), uploadBytes2);
     writeSources();
   }
-  it('verify/land 保留 fixture 原字节，执行失败不碰个人库', async () => {
+  it('verify/--save 保留 fixture 原字节，执行失败不碰个人库', async () => {
     uploadLocal();
     writeOldCase('library-old');
-    expect(await dispatch(['verify', source, '--skip-test'], deps)).toBe(0);
+    expect(await dispatch(['verify', source], deps)).toBe(0);
     expect(fs.readFileSync(target('test'), 'utf8')).toBe('library-old');
-    expect(await dispatch(['land', source, '--force'], deps)).toBe(0);
+    expect(await dispatch(['verify', source, '--save', '--force'], deps)).toBe(0);
     expect(fs.readFileSync(target('fixture'))).toEqual(uploadBytes2);
     expect(fs.readFileSync(target('ir'))).toEqual(fs.readFileSync(source));
     expect(fs.readFileSync(target('test'))).toEqual(expectedTest());
   });
-  it.each(['tampered', 'missing', 'blob-gone'])('upload 证据链断裂 %s：land 拒且不占目标', async (defect) => {
+  it.each(['tampered', 'missing', 'blob-gone'])('upload 证据链断裂 %s：--save 拒且不占目标', async (defect) => {
     uploadLocal();
     if (defect === 'missing') fs.unlinkSync(path.join(path.dirname(source), 'cases/fixtures/verify-case', uploadName));
     if (defect === 'tampered') fs.writeFileSync(path.join(path.dirname(source), 'cases/fixtures/verify-case', uploadName), 'tampered');
     if (defect === 'blob-gone') fs.unlinkSync(path.join(home, 'workspace/traces/s_verify/blobs', blobSha));
-    expect(await dispatch(['land', source], deps)).toBe(1);
+    expect(await dispatch(['verify', source, '--save'], deps)).toBe(1);
     expect(envelope().error.code).toBe('FIXTURE_UNAVAILABLE');
     expect(fs.existsSync(targetRoot())).toBe(false);
   });
@@ -267,11 +320,11 @@ describe('upload 与 fixture 证据', () => {
     fs.writeFileSync(path.join(home, 'workspace/traces/s_verify/blobs', ah), a);
     fs.writeFileSync(path.join(home, 'workspace/traces/s_verify/blobs', bh), b);
     writeSources();
-    expect(await dispatch(['verify', source, '--skip-test'], deps)).toBe(0);
+    expect(await dispatch(['verify', source], deps)).toBe(0);
     for (const files of [[an, an], [bn, an]]) {
       ir.steps[2].args = { files };
       writeSources();
-      expect(await dispatch(['verify', source, '--skip-test'], deps)).toBe(1);
+      expect(await dispatch(['verify', source], deps)).toBe(1);
       expect(envelope().error.code).toBe('FIXTURE_UNAVAILABLE');
     }
     events.find((event) => event.id === 'upload').args.files = [
@@ -279,11 +332,36 @@ describe('upload 与 fixture 证据', () => {
     ];
     ir.steps[2].args = { files: [an, an] };
     writeSources();
-    expect(await dispatch(['verify', source, '--skip-test'], deps)).toBe(0);
+    expect(await dispatch(['verify', source], deps)).toBe(0);
+  });
+});
+
+describe('已移除 verify --skip-test', () => {
+  it('exit 2、USAGE、不启动 runner、不创建 run、不碰个人库', async () => {
+    writeOldCase('protected');
+    const runner = vi.fn(passingRunner);
+    deps.playwrightRunner = runner;
+    const verifyRoot = path.join(home, 'workspace/verify');
+    expect(await dispatch(['verify', source, '--skip-test'], deps)).toBe(2);
+    expect(envelope()).toMatchObject({ ok: false, error: { code: 'USAGE' } });
+    expect(envelope().error.evidence).toBeUndefined();
+    expect(runner).not.toHaveBeenCalled();
+    expect(fs.existsSync(verifyRoot) ? fs.readdirSync(verifyRoot) : []).toEqual([]);
+    expect(fs.readFileSync(target('test'), 'utf8')).toBe('protected');
   });
 });
 
 describe('verify 私有运行与 bytes 快照', () => {
+  it('readFullCase 静态 check 一次，judge 完成 check 一次', async () => {
+    const checkSpy = vi.spyOn(checkModule, 'checkIr');
+    const judgeSpy = vi.spyOn(judgeModule, 'judgeIr');
+    expect(await dispatch(['verify', source], deps)).toBe(0);
+    expect(checkSpy).toHaveBeenCalledTimes(2);
+    expect(judgeSpy).toHaveBeenCalledTimes(1);
+    const judged = judgeSpy.mock.results[0]?.value as { checked?: { passed?: boolean } } | undefined;
+    expect(judged?.checked?.passed).toBe(true);
+  });
+
   it.each([0, 1, 'throw'])('执行器 %s：个人库同名文件不变，私有 run 保留证据', async (outcome) => {
     writeOldCase('dirty library');
     let runDir = '';
@@ -309,6 +387,25 @@ describe('verify 私有运行与 bytes 快照', () => {
     expect(fs.readFileSync(target('test'), 'utf8')).toBe('dirty library');
     expect(fs.existsSync(path.join(runDir, '__tests__/verify-case.test.ts'))).toBe(true);
   });
+  it.each([
+    ['zero', '{"suites":[],"stats":{"expected":0,"unexpected":0,"skipped":0,"flaky":0}}', 'TEST_BLOCKED'],
+    ['missing-report', undefined, 'TEST_BLOCKED'],
+  ])('%s：真实 runner 结算保持 BLOCKED', async (_kind, rawReport, errorCode) => {
+    deps.playwrightRunner = async (_runnerDeps, _root, testFile) => {
+      const runDir = path.dirname(path.dirname(testFile));
+      if (rawReport !== undefined) fs.writeFileSync(path.join(runDir, 'report.json'), rawReport);
+      fs.mkdirSync(path.join(runDir, 'html-report'), { recursive: true });
+      fs.writeFileSync(path.join(runDir, 'html-report', 'index.html'), '<html><template id="playwrightReportBase64">data:application/zip;base64,fixture</template></html>');
+      return 0;
+    };
+    expect(await dispatch(['verify', source], deps)).toBe(1);
+    expect(envelope()).toMatchObject({ ok: false, error: { code: errorCode } });
+    const runDir = envelope().error.evidence.run_receipt ? path.dirname(envelope().error.evidence.run_receipt) : undefined;
+    expect(runDir).toBeTruthy();
+    const facts = JSON.parse(fs.readFileSync(path.join(runDir!, 'report-data.json'), 'utf8'));
+    expect(facts.result).toBe('BLOCKED');
+    expect(facts.cases[0].run.status).toBe('BLOCKED');
+  });
   it.each(['root', 'output'])('verify %s symlink 在写入前拒绝', async kind => {
     const outside = path.join(home, 'outside'); fs.mkdirSync(outside);
     const link = kind === 'root' ? path.join(home, 'workspace/verify') : path.join(home, 'workspace/verify/output');
@@ -322,7 +419,7 @@ describe('verify 私有运行与 bytes 快照', () => {
   });
 });
 
-describe('land 目标预检、原子替换与回滚', () => {
+describe('--save 目标预检、原子替换与回滚', () => {
   beforeEach(() => {
     vi.mocked(fs.openSync).mockClear();
     vi.mocked(fs.closeSync).mockClear();
@@ -330,14 +427,14 @@ describe('land 目标预检、原子替换与回滚', () => {
   it('无 force 已存在：不跑浏览器且旧字节不变', async () => {
     writeOldCase('protected');
     const runner = vi.fn(async () => 0);
-    expect(await dispatch(['land', source], { ...deps, playwrightRunner: runner })).toBe(1);
+    expect(await dispatch(['verify', source, '--save', '--force=false'], { ...deps, playwrightRunner: runner })).toBe(1);
     expect(envelope().error.code).toBe('ALREADY_EXISTS');
     expect(runner).not.toHaveBeenCalled();
     expect(fs.readFileSync(target('test'), 'utf8')).toBe('protected');
   });
   it('验证期间目标出现：拒绝且不覆盖竞争目录', async () => {
     deps.playwrightRunner = async (_env, _root, testFile) => { writeOldCase('racer'); writePassingEvidence(path.dirname(path.dirname(testFile))); return 0; };
-    expect(await dispatch(['land', source, '--force'], deps)).toBe(1);
+    expect(await dispatch(['verify', source, '--save', '--force'], deps)).toBe(1);
     expect(envelope().error.code).toBe('ALREADY_EXISTS');
     expect(fs.readFileSync(target('test'), 'utf8')).toBe('racer');
   });
@@ -363,7 +460,7 @@ describe('land 目标预检、原子替换与回滚', () => {
       return original(file, data, options);
     }) as typeof fs.writeFileSync);
     try {
-      expect(await dispatch(['land', source, '--force'], deps)).toBe(1);
+      expect(await dispatch(['verify', source, '--save', '--force'], deps)).toBe(1);
     } finally {
       writeFile.mockImplementation(original);
     }
@@ -386,7 +483,7 @@ describe('land 目标预检、原子替换与回滚', () => {
       return original(from, to);
     }) as typeof fs.renameSync);
     try {
-      expect(await dispatch(['land', source, '--force'], deps)).toBe(1);
+      expect(await dispatch(['verify', source, '--save', '--force'], deps)).toBe(1);
     } finally {
       vi.mocked(fs.renameSync).mockImplementation(original);
     }
@@ -395,29 +492,29 @@ describe('land 目标预检、原子替换与回滚', () => {
     expect(fs.readdirSync(library).filter((name) => name.startsWith('.'))).toEqual([]);
     expect(initialFdClosed()).toBe(true);
   });
-  it('force 成功 land 关闭初始目录 fd', async () => {
+  it('force 成功保存关闭初始目录 fd', async () => {
     writeOldCase('old');
-    expect(await dispatch(['land', source, '--force'], deps)).toBe(0);
+    expect(await dispatch(['verify', source, '--save', '--force'], deps)).toBe(0);
     expect(initialFdClosed()).toBe(true);
   });
   it('verify 失败也关闭初始目录 fd', async () => {
     writeOldCase('old');
     deps.playwrightRunner = async () => 1;
-    expect(await dispatch(['land', source, '--force'], deps)).toBe(1);
+    expect(await dispatch(['verify', source, '--save', '--force'], deps)).toBe(1);
     expect(envelope().error.code).toBe('TEST_FAILED');
     expect(initialFdClosed()).toBe(true);
   });
-  it('无初始目标 land 不打开目录 fd', async () => {
-    expect(await dispatch(['land', source], deps)).toBe(0);
+  it('无初始目标 --save 不打开目录 fd', async () => {
+    expect(await dispatch(['verify', source, '--save'], deps)).toBe(0);
     expect(openedInitialFd()).toBeUndefined();
   });
   it('force 目录级替换，坏 gate 不绕且旧目录保留', async () => {
     writeOldCase('old');
-    expect(await dispatch(['land', source, '--force'], deps)).toBe(0);
+    expect(await dispatch(['verify', source, '--save', '--force'], deps)).toBe(0);
     const saved = fs.readFileSync(target('test'));
     expect(saved).toEqual(expectedTest());
     events[1].result.ok = false; writeSources();
-    expect(await dispatch(['land', source, '--force'], deps)).toBe(1);
+    expect(await dispatch(['verify', source, '--save', '--force'], deps)).toBe(1);
     expect(fs.readFileSync(target('test'))).toEqual(saved);
   });
   it('发布 rename 失败先恢复旧目录，再清 staging', async () => {
@@ -428,7 +525,7 @@ describe('land 目标预检、原子替换与回滚', () => {
       return original(from, to);
     }) as typeof fs.renameSync);
     try {
-      expect(await dispatch(['land', source, '--force'], deps)).toBe(1);
+      expect(await dispatch(['verify', source, '--save', '--force'], deps)).toBe(1);
     } finally {
       vi.mocked(fs.renameSync).mockImplementation(original);
     }
@@ -445,7 +542,7 @@ describe('land 目标预检、原子替换与回滚', () => {
       return original(from, to);
     }) as typeof fs.renameSync);
     try {
-      expect(await dispatch(['land', source, '--force'], deps)).toBe(1);
+      expect(await dispatch(['verify', source, '--save', '--force'], deps)).toBe(1);
     } finally {
       vi.mocked(fs.renameSync).mockImplementation(original);
     }
@@ -455,7 +552,7 @@ describe('land 目标预检、原子替换与回滚', () => {
     expect(backup).toBeTruthy();
     expect(fs.readFileSync(path.join(backup!, '__tests__/verify-case.test.ts'), 'utf8')).toBe('recover-me');
   });
-  it.each(['library-link', 'target-link', 'child-link', 'fixture-link'])('land %s 在写入前拒绝', async kind => {
+  it.each(['library-link', 'target-link', 'child-link', 'fixture-link'])('--save %s 在写入前拒绝', async kind => {
     const victim = path.join(home, 'victim'); fs.mkdirSync(victim); fs.writeFileSync(path.join(victim, 'marker'), 'original');
     if (kind === 'library-link') {
       fs.mkdirSync(path.join(home, '.e2et'), { recursive: true });
@@ -476,17 +573,17 @@ describe('land 目标预检、原子替换与回滚', () => {
       ir.steps.splice(2, 0, { id: 'upload', intent: '上传', action: 'upload', locator: { role: 'button', name: '上传' }, args: { files: [uploadName] }, trace_ref: 'upload' });
       writeSources();
     }
-    expect(await dispatch(['land', source, '--force'], deps)).toBe(1);
+    expect(await dispatch(['verify', source, '--save', '--force'], deps)).toBe(1);
     expect(envelope().error.code).toBe('SYMLINK');
     expect(fs.readFileSync(path.join(victim, 'marker'), 'utf8')).toBe('original');
   });
 });
 
 describe('case list / case run', () => {
-  it('空库返回两个空数组；land 后 list 返回元数据并忽略点号 staging', async () => {
+  it('空库返回两个空数组；--save 后 list 返回元数据并忽略点号 staging', async () => {
     expect(await dispatch(['case', 'list'], deps)).toBe(0);
     expect(envelope().data).toEqual({ cases: [], invalid: [] });
-    expect(await dispatch(['land', source], deps)).toBe(0);
+    expect(await dispatch(['verify', source, '--save'], deps)).toBe(0);
     fs.mkdirSync(path.join(library, '.orphan-stage'));
     expect(await dispatch(['case', 'list'], deps)).toBe(0);
     expect(envelope().data).toMatchObject({
@@ -507,7 +604,7 @@ describe('case list / case run', () => {
   it('case run 校验 name/存在性；跑保存 test 原字节且不读 trace', async () => {
     expect(await dispatch(['case', 'run', '../escape'], deps)).toBe(2);
     expect(await dispatch(['case', 'run', 'missing'], deps)).toBe(1);
-    expect(await dispatch(['land', source], deps)).toBe(0);
+    expect(await dispatch(['verify', source, '--save'], deps)).toBe(0);
     const savedTest = fs.readFileSync(target('test'));
     fs.unlinkSync(traceFile);
     let executed: Buffer | undefined;
@@ -533,7 +630,7 @@ describe('case list / case run', () => {
     fs.mkdirSync(path.join(home, 'workspace/traces/s_verify/blobs'), { recursive: true }); fs.writeFileSync(path.join(home, 'workspace/traces/s_verify/blobs', sha), bytes);
     fs.mkdirSync(path.join(path.dirname(source), 'cases/fixtures/verify-case'), { recursive: true }); fs.writeFileSync(path.join(path.dirname(source), 'cases/fixtures/verify-case', name), bytes);
     writeSources();
-    expect(await dispatch(['land', source], deps)).toBe(0);
+    expect(await dispatch(['verify', source, '--save'], deps)).toBe(0);
     fs.unlinkSync(path.join(targetRoot(), 'cases/fixtures/verify-case', name));
     const runner = vi.fn(async () => 0); deps.playwrightRunner = runner;
     expect(await dispatch(['case', 'run', 'verify-case'], deps)).toBe(1);
@@ -552,7 +649,7 @@ describe('case list / case run', () => {
   });
 });
 
-describe('CLI 依赖与 render 原子写', () => {
+describe('CLI 依赖与 compile-only 原子写', () => {
   it.each([0, 7])('CLI 安装依赖绝对 CLI 退出 %s：私有 config metadata 与输出路径', async status => {
     const fixtureCli = path.join(home, 'fixture-cli');
     fs.mkdirSync(fixtureCli);
@@ -586,7 +683,7 @@ describe('CLI 依赖与 render 原子写', () => {
     expect(evidence.content).toContain('metadata: {"e2et_version":"0.1.0-beta","playwright_version":"1.64.1","e2et_run":{"id":');
     expect(fs.existsSync(evidence.config)).toBe(false);
   });
-  it('render 用同目录临时文件替换；rename 失败旧文件不变', async () => {
+  it('compile-only 用同目录临时文件替换；rename 失败旧文件不变', async () => {
     const outDir = path.join(home, 'render'); fs.mkdirSync(outDir);
     const out = path.join(outDir, 'verify-case.test.ts'); fs.writeFileSync(out, 'old');
     const original = vi.mocked(fs.renameSync).getMockImplementation()!;
@@ -594,7 +691,7 @@ describe('CLI 依赖与 render 原子写', () => {
       if (String(to) === out) throw new Error('rename boom');
       return original(from, to);
     }) as typeof fs.renameSync);
-    try { expect(await dispatch(['render', source, '--output', outDir], deps)).toBe(1); }
+    try { expect(await dispatch(['verify', source, '--compile-only', '--output', outDir], deps)).toBe(1); }
     finally { vi.mocked(fs.renameSync).mockImplementation(original); }
     expect(fs.readFileSync(out, 'utf8')).toBe('old');
     expect(fs.readdirSync(outDir)).toEqual(['verify-case.test.ts']);

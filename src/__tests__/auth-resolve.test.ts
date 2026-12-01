@@ -1,5 +1,5 @@
 /**
- * auth-resolve 单测：import 三格式 + --domain 作用域 / profile→imported 顺序 / probe 语义 / status / doctor。
+ * auth-resolve 单测：import 三格式 + --domain 作用域 / profile→imported 顺序 / probe 语义 / doctor。
  * 不起真浏览器；注入探测用注入 probeAuth 函数模拟。
  * 新语义：auth 只报告标准数据事实，不判定业务登录页/业务 cookie。
  */
@@ -441,14 +441,14 @@ describe('解析顺序 + --auth 强制 + 降级', () => {
   });
 });
 
-// —— status 输出形态 ——
+// —— doctor 输出形态 ——
 
-describe('auth status', () => {
+describe('doctor auth 输出形态', () => {
   let home: string;
   let env: NodeJS.ProcessEnv;
 
   beforeEach(() => {
-    home = fs.mkdtempSync(path.join(os.tmpdir(), 'auth-status-'));
+    home = fs.mkdtempSync(path.join(os.tmpdir(), 'doctor-status-'));
     const executable = path.join(home, 'browser');
     fs.writeFileSync(executable, '#!/bin/sh\n');
     env = { ...process.env, E2ET_HOME: home, BROWSER_REMOTE_DEBUGGING_PORT: '0', BROWSER_EXECUTABLE_PATH: executable };
@@ -463,34 +463,20 @@ describe('auth status', () => {
   }
   function envelope(stdout: string[]) { return JSON.parse(stdout.join('')); }
 
-  it('status → exit 0，输出 sources/browser/auto_selected', async () => {
+  it('都不可用时 exit 3，失败信封含 checks/auth 和 remediation', async () => {
     const c = capture();
-    const code = await dispatch(['auth', 'status'], c.deps);
-    expect(code).toBe(0);
-    const d = envelope(c.stdout).data;
-    expect(d.sources).toHaveLength(2);
-    expect(d.sources[0].source).toBe('profile');
-    expect(d.sources[1].source).toBe('imported');
-    expect(d.auto_selected).toBeNull();
+    expect(await dispatch(['doctor'], c.deps)).toBe(3);
+    const d = envelope(c.stdout);
+    expect(d.checks.find((check: any) => check.name === 'auth').status).toBe('fail');
+    expect(d.auth.sources).toHaveLength(2);
+    expect(d.auth.sources[0].source).toBe('profile');
+    expect(d.auth.sources[1].source).toBe('imported');
+    expect(d.auth.auto_selected).toBeNull();
+    expect(d.auth.remediation.length).toBeGreaterThan(0);
   });
 
-  it('status → 都不可用时 auto_selected = null + remediation', async () => {
-    const c = capture();
-    const code = await dispatch(['auth', 'status'], c.deps);
-    expect(code).toBe(0);
-    const d = envelope(c.stdout).data;
-    expect(d.auto_selected).toBeNull();
-    expect(d.remediation.length).toBeGreaterThan(0);
-  });
-
-  it.each(['', ' \t '])('status/doctor 明确诊断显式空 state（%j）', async (state) => {
+  it.each(['', ' \t '])('doctor 明确诊断显式空 state（%j）', async (state) => {
     env.E2ET_AUTH_STATE = state;
-
-    const status = capture();
-    expect(await dispatch(['auth', 'status'], status.deps)).toBe(0);
-    const statusData = envelope(status.stdout).data;
-    expect(statusData.auto_selected).toBeNull();
-    expect(statusData.sources.find((source: any) => source.source === 'imported').reason).toBe(EMPTY_STATE_ERROR);
 
     const doctor = capture();
     expect(await dispatch(['doctor'], doctor.deps)).toBe(3);
@@ -499,17 +485,17 @@ describe('auth status', () => {
     expect(doctorData.auth.sources.find((source: any) => source.source === 'imported').reason).toBe(EMPTY_STATE_ERROR);
   });
 
-  it('status → 有 imported 时 auto_selected 是 managed+imported', async () => {
+  it('有 imported 时 auto_selected 是 managed+imported', async () => {
     const p = importedAuthPath(env);
     fs.mkdirSync(path.dirname(p), { recursive: true });
     fs.writeFileSync(p, JSON.stringify({ cookies: VALID_COOKIES, origins: [] }));
     const c = capture();
-    const code = await dispatch(['auth', 'status'], c.deps);
+    const code = await dispatch(['doctor'], c.deps);
     expect(code).toBe(0);
-    expect(envelope(c.stdout).data.auto_selected).toEqual({ browser_source: 'managed', auth_source: 'imported' });
+    expect(envelope(c.stdout).data.auth.auto_selected).toEqual({ browser_source: 'managed', auth_source: 'imported' });
   });
 
-  it('9222 可达时 status/doctor 统一选 existing+imported，只读 /json/version', async () => {
+  it('9222 可达时选 existing+imported，只读 /json/version', async () => {
     const imported = importedAuthPath(env);
     fs.mkdirSync(path.dirname(imported), { recursive: true });
     fs.writeFileSync(imported, JSON.stringify({ cookies: VALID_COOKIES, origins: [] }));
@@ -520,19 +506,16 @@ describe('auth status', () => {
       return { ok: true, json: async () => ({ Browser: 'Chromium/test', webSocketDebuggerUrl: 'ws://browser' }) };
     }));
     try {
-      const status = capture();
-      expect(await dispatch(['auth', 'status'], status.deps)).toBe(0);
-      expect(envelope(status.stdout).data.auto_selected).toEqual({ browser_source: 'existing', auth_source: 'imported' });
       const doctor = capture();
       expect(await dispatch(['doctor'], doctor.deps)).toBe(0);
       expect(envelope(doctor.stdout).data.auth.auto_selected).toEqual({ browser_source: 'existing', auth_source: 'imported' });
-      expect(requests).toEqual(['http://127.0.0.1:9222/json/version', 'http://127.0.0.1:9222/json/version']);
+      expect(requests).toEqual(['http://127.0.0.1:9222/json/version']);
     } finally {
       vi.unstubAllGlobals();
     }
   });
 
-  it('9222 可达但只有 profile 时 status/doctor 都预判 chrome+profile', async () => {
+  it('9222 可达但只有 profile 时预判 chrome+profile', async () => {
     const cookieFile = path.join(home, 'e2e-profile', 'Default', 'Cookies');
     fs.mkdirSync(path.dirname(cookieFile), { recursive: true });
     fs.writeFileSync(cookieFile, 'encrypted-test-only');
@@ -541,13 +524,9 @@ describe('auth status', () => {
     env.BROWSER_REMOTE_DEBUGGING_PORT = '9222';
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ webSocketDebuggerUrl: 'ws://browser' }) })));
     try {
-      const status = capture();
-      expect(await dispatch(['auth', 'status'], status.deps)).toBe(0);
-      const selected = envelope(status.stdout).data.auto_selected;
-      expect(selected).toEqual({ browser_source: 'chrome-profile', auth_source: 'profile' });
       const doctor = capture();
       expect(await dispatch(['doctor'], doctor.deps)).toBe(0);
-      expect(envelope(doctor.stdout).data.auth.auto_selected).toEqual(selected);
+      expect(envelope(doctor.stdout).data.auth.auto_selected).toEqual({ browser_source: 'chrome-profile', auth_source: 'profile' });
     } finally {
       vi.unstubAllGlobals();
     }
@@ -724,21 +703,21 @@ describe('session start 响应 auth_source / browser_source', () => {
     expect(code).toBe(2);
   });
 
-  it('commands --json 含 auth import / auth status / session start --auth', async () => {
+  it('commands --json 含 auth import、不含 auth status、含 session start --auth', async () => {
     const stdout: string[] = [];
     const deps: RouterDeps = { env, homeDir: home, stdout: (s) => stdout.push(s), stderr: () => {} };
     await dispatch(['commands', '--json'], deps);
     const cmds = JSON.parse(stdout.join('')).data.commands;
     const names = cmds.map((c: any) => (c.subcommand ? `${c.name} ${c.subcommand}` : c.name));
     expect(names).toContain('auth import');
-    expect(names).toContain('auth status');
+    expect(names).not.toContain('auth status');
     const ssArgs = cmds.find((c: any) => c.name === 'session' && c.subcommand === 'start').args.map((a: any) => a.name);
     expect(ssArgs).toContain('--auth');
   });
 });
 
 
-// —— B2: auth import CLI dispatch 级 + N7 auth status 多余参数 ——
+// —— B2: auth import CLI dispatch 级 ——
 
 describe('auth import dispatch（B2）', () => {
   let home: string;
@@ -848,9 +827,9 @@ describe('auth import dispatch（B2）', () => {
   });
 });
 
-// —— N6: CDP_URL status 脱敏 + N7: auth status 多余参数 ——
+// —— N6: CDP_URL doctor 脱敏 + 已移除 auth status ——
 
-describe('auth status CDP_URL 脱敏 + 多余参数（N6/N7）', () => {
+describe('auth doctor CDP_URL 脱敏 + 已移除 auth status', () => {
   let home: string;
   let env: NodeJS.ProcessEnv;
 
@@ -868,19 +847,17 @@ describe('auth status CDP_URL 脱敏 + 多余参数（N6/N7）', () => {
   }
   function envelope(stdout: string[]) { return JSON.parse(stdout.join('')); }
 
-  it('设 E2ET_CDP_URL → endpoint 已 redactEndpoint 脱敏（只显示 origin/host）', async () => {
+  it('设 E2ET_CDP_URL → doctor 的 endpoint 只显示 origin/host', async () => {
     const SECRET_URL = 'http://token-user:secret-pass@cdp.example.com:9222/devtools/page/abc?token=hunter2';
     env.E2ET_CDP_URL = SECRET_URL;
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ webSocketDebuggerUrl: 'ws://browser' }) })));
     const c = capture();
-    const code = await dispatch(['auth', 'status'], c.deps);
+    const code = await dispatch(['doctor'], c.deps);
     vi.unstubAllGlobals();
-    expect(code).toBe(0);
-    const d = envelope(c.stdout).data;
-    expect(d.browser.kind).toBe('existing');
-    const ep = d.browser.endpoint as string;
-    // 只保留 protocol//host[:port]，不含 userinfo/query/path token
-    expect(ep).toBe('http://cdp.example.com:9222');
+    expect(code).toBe(3);
+    const d = envelope(c.stdout);
+    const browser = d.checks.find((check: any) => check.name === 'browser');
+    expect(browser.detail).toBe('existing http://cdp.example.com:9222 可用');
     const all = c.stdout.join('');
     expect(all).not.toContain('token-user');
     expect(all).not.toContain('secret-pass');
@@ -888,11 +865,16 @@ describe('auth status CDP_URL 脱敏 + 多余参数（N6/N7）', () => {
     expect(all).not.toContain('/devtools/page/abc');
   });
 
-  it('auth status 多余位置参数 → exit 2（N7）', async () => {
+  it('auth status 已移除 → exit 2，且不会读取 auth 或启动浏览器', async () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal('fetch', fetchSpy);
     const c = capture();
-    const code = await dispatch(['auth', 'status', 'unexpected'], c.deps);
+    const code = await dispatch(['auth', 'status'], c.deps);
+    vi.unstubAllGlobals();
     expect(code).toBe(2);
     expect(envelope(c.stdout).ok).toBe(false);
+    expect(envelope(c.stdout).error.code).toBe('USAGE');
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 });
 

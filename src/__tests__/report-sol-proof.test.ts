@@ -2,105 +2,33 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import * as vm from 'node:vm';
 import { appendTraceEvent, ensurePrivateDir, storeTraceBody } from '../daemon/trace.js';
 import { dispatch } from '../cli/router.js';
 import { renderReportHtml, type ReportData } from '../shared/report-render.js';
 import { buildReport, type StepOutcome } from '../../runtime_assets/runtime/report.js';
 import type { IRv2, Step } from '../../runtime_assets/runtime/types.js';
+import { renderDom, type ReportElement as FakeElement } from './helpers/report-dom.js';
 
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M8AAAMBAQDJ/pLvAAAAAElFTkSuQmCC';
-
-/** 新版报告是内联脚本渲染的，断言必须跑真实脚本后读 DOM，而不是在 HTML 源码里找旧 class。 */
-class FakeClassList {
-  constructor(private readonly element: FakeElement) {}
-  private names(): string[] { return this.element.className.split(/\s+/).filter(Boolean); }
-  contains(name: string): boolean { return this.names().includes(name); }
-  add(name: string): void { if (!this.contains(name)) this.element.className = [...this.names(), name].join(' '); }
-  remove(name: string): void { this.element.className = this.names().filter(item => item !== name).join(' '); }
-  toggle(name: string, force?: boolean): boolean {
-    const on = force ?? !this.contains(name);
-    if (on) this.add(name); else this.remove(name);
-    return on;
-  }
-}
-
-class FakeElement {
-  children: FakeElement[] = [];
-  dataset: Record<string, string> = {};
-  className = '';
-  hidden = false;
-  disabled = false;
-  type = '';
-  src = '';
-  alt = '';
-  open = false;
-  value = '';
-  classList = new FakeClassList(this);
-  private text = '';
-  private attributes: Record<string, string> = {};
-  constructor(readonly tagName: string) {}
-  get textContent(): string { return this.text + this.children.map(child => child.textContent).join(''); }
-  set textContent(value: string) { this.text = String(value); this.children = []; }
-  append(...children: FakeElement[]): void { this.children.push(...children); }
-  replaceChildren(...children: FakeElement[]): void { this.children = children; this.text = ''; }
-  addEventListener(): void {}
-  setAttribute(name: string, value: string): void { this.attributes[name] = String(value); }
-  getAttribute(name: string): string | null { return this.attributes[name] ?? null; }
-  removeAttribute(name: string): void { delete this.attributes[name]; }
-  scrollIntoView(): void {}
-  focus(): void {}
-  showModal(): void { this.open = true; }
-  close(): void { this.open = false; }
-  closest(): FakeElement | null { return null; }
-  querySelectorAll(selector: string): FakeElement[] {
-    const found: FakeElement[] = [];
-    const visit = (element: FakeElement): void => {
-      for (const child of element.children) {
-        const matched = selector.startsWith('.') ? child.classList.contains(selector.slice(1))
-          : selector === '[aria-current=true]' ? child.getAttribute('aria-current') === 'true'
-            : child.tagName === selector;
-        if (matched) found.push(child);
-        visit(child);
-      }
-    };
-    visit(this);
-    return found;
-  }
-  querySelector(selector: string): FakeElement | null { return this.querySelectorAll(selector)[0] ?? null; }
-}
-
-function renderDom(data: ReportData): { html: string; payload: any; el: (id: string) => FakeElement } {
-  const html = renderReportHtml(data);
-  const script = [...html.matchAll(/<script(?:[^>]*)>([\s\S]*?)<\/script>/g)][1]![1]!;
-  const elements = new Map<string, FakeElement>();
-  const element = (id: string): FakeElement => {
-    if (!elements.has(id)) elements.set(id, new FakeElement('div'));
-    return elements.get(id)!;
-  };
-  const document = {
-    body: new FakeElement('body'), documentElement: new FakeElement('html'),
-    createElement: (tag: string) => new FakeElement(tag), getElementById: element,
-    addEventListener: () => {},
-  };
-  const payload = html.match(/<script id="report-data" type="application\/json">([\s\S]*?)<\/script>/)![1]!;
-  element('report-data').textContent = payload;
-  const window = {
-    matchMedia: () => ({ matches: false, addEventListener: () => {} }),
-    getSelection: () => ({ removeAllRanges: () => {}, addRange: () => {} }),
-  };
-  const sandbox = {
-    document, window, navigator: { clipboard: { writeText: async () => {} } },
-    JSON, Set, Map, Number, Object, Array, Date, Math, String, RegExp, Boolean, console,
-    setTimeout: () => 0, clearTimeout: () => {},
-  };
-  vm.runInNewContext(script, { ...sandbox, globalThis: sandbox });
-  return { html, payload: JSON.parse(payload), el: element };
-}
 
 /** 断言只在验收计划区（#checks）出现一次：有验收文档按计划项成行，否则按断言成行。 */
 function checkCards(dom: ReturnType<typeof renderDom>): FakeElement[] {
   return dom.el('checks').querySelectorAll('.check');
+}
+
+/** 证据已统一收进右栏；清单只负责对照，不再复制整份技术详情。 */
+function evidenceCards(dom: ReturnType<typeof renderDom>): FakeElement[] {
+  return dom.el('evidence-panel').querySelectorAll('.evidence-check');
+}
+function selectCheck(dom: ReturnType<typeof renderDom>, index = 0): void {
+  const row = checkCards(dom)[index];
+  expect(row).toBeTruthy();
+  row.click();
+}
+function evidenceDom(data: ReportData): ReturnType<typeof renderDom> {
+  const dom = renderDom(data);
+  selectCheck(dom);
+  return dom;
 }
 
 /**
@@ -349,7 +277,7 @@ describe('report 真实判定回归（review-r2 反例）', () => {
     appendTraceEvent(id, { t: 'screenshot', after: 'a1', group: 'A', path: spDone });
     const { json } = await report(id);
     // 大数组首屏只给摘要，完整值收进折叠 details，不倒进对照行
-    const card = checkCards(renderDom(json)).find(item => item.textContent.includes('data.list'))!;
+    const card = evidenceCards(evidenceDom(json)).find(item => item.textContent.includes('data.list'))!;
     expect(card).toBeTruthy();
     const values = card.querySelectorAll('details');
     expect(values.length).toBeGreaterThan(0);
@@ -442,7 +370,8 @@ describe('report 真实判定回归（review-r2 反例）', () => {
     expect(diagnostics.textContent).toContain('后端失败诊断');
     expect(diagnostics.textContent).toContain('trace-r1');
     expect(diagnostics.textContent).toContain('https://example.test/fail.json');
-    const card = checkCards(dom)[0]!;
+    selectCheck(dom);
+    const card = evidenceCards(dom)[0]!;
     expect(card.textContent).toContain('data.tip');
     expect(card.textContent).toContain('actual');
     expect(card.textContent).toContain('traceId · trace-r1');
@@ -500,7 +429,7 @@ describe('report 真实判定回归（review-r2 反例）', () => {
       unplanned: ['验证计划外补充场景'],
     });
     const dom = renderDom(json);
-    const boundary = dom.el('context').querySelectorAll('.coverage-boundary')[0]!;
+    const boundary = dom.el('context').querySelector('.scope-details');
     expect(boundary.textContent).toContain('验证范围与边界');
     expect(boundary.textContent).toContain('计划范围');
     expect(boundary.textContent).toContain('验证审批详情');
@@ -532,12 +461,12 @@ describe('report 真实判定回归（review-r2 反例）', () => {
     }));
     expect(dom.el('boundary').textContent).toContain('Mock 已开启 · 不能作为真实后端落库依据');
     expect(dom.el('context').textContent).toContain('场景阻断 · 截图缺失');
-    const boundary = dom.el('context').querySelectorAll('.coverage-boundary')[0]!;
+    const boundary = dom.el('context').querySelector('.scope-details');
     expect(boundary.textContent).toContain('覆盖计划缺失 1 项');
     expect(boundary.textContent).toContain('验证审批详情');
 
     const noPlan = renderDom(renderData());
-    expect(noPlan.el('boundary').textContent).toContain('未提供独立验收说明，不能证明完整需求覆盖');
+    expect(noPlan.el('boundary').textContent).toBe('');
     expect(noPlan.el('context').querySelectorAll('.coverage-boundary')).toHaveLength(0);
   });
 
@@ -587,7 +516,8 @@ describe('report 真实判定回归（review-r2 反例）', () => {
       }],
       coverage: { plan: ['验证净含量'], executed: ['验证净含量'], missing: [], unplanned: [] },
     }));
-    const checks = checkCards(dom)[0]!;
+    selectCheck(dom);
+    const checks = evidenceCards(dom)[0]!;
     expect(checks.textContent).toContain('净含量');
     // 首屏对照（details 外的 facts）不直显接口，接口收进默认关闭的技术证据
     expect(checks.querySelectorAll('.facts')[0]!.textContent).not.toContain('/api/item.json');
@@ -731,7 +661,7 @@ describe('report 真实判定回归（review-r2 反例）', () => {
     appendTraceEvent(id, { t: 'action', id: 'a1', ts: 1, ts_end: 2, kind: 'click', intent: '动作-A', group: 'A', result: { ok: true }, requests: [], screenshot_path: sp });
     appendTraceEvent(id, { t: 'assert', after: 'a1', kind: 'api', pass: true, expect: { path: 'data.tip', op: '==', value: 'ok' }, actual: 'ok', evidence: [{ req_id: 'r1' }] });
     const { json } = await report(id);
-    const cards = checkCards(renderDom(json));
+    const cards = evidenceCards(evidenceDom(json));
     expect(cards.flatMap(card => card.querySelectorAll('.trace-id'))).toHaveLength(0);
     // traceId 仍在默认关闭的技术证据里
     expect(cards.flatMap(card => card.querySelectorAll('.tech-evidence'))[0]!.textContent).toContain('trace-pass-200');
@@ -745,7 +675,7 @@ describe('report 真实判定回归（review-r2 反例）', () => {
     appendTraceEvent(id, { t: 'action', id: 'a1', ts: 1, ts_end: 2, kind: 'click', intent: '动作-A', group: 'A', result: { ok: true }, requests: [], screenshot_path: sp });
     appendTraceEvent(id, { t: 'assert', after: 'a1', kind: 'api', pass: false, expect: { path: 'data.tip', op: '==', value: 'expected' }, actual: 'actual', evidence: [{ req_id: 'r1' }] });
     const { json } = await report(id);
-    const traces = checkCards(renderDom(json)).flatMap(card => card.querySelectorAll('.trace-id'));
+    const traces = evidenceCards(evidenceDom(json)).flatMap(card => card.querySelectorAll('.trace-id'));
     expect(traces).toHaveLength(1);
     expect(traces[0]!.textContent).toContain('trace-fail-200');
   });
@@ -759,7 +689,7 @@ describe('report 真实判定回归（review-r2 反例）', () => {
     // api assert 引用 r1，使 request 关联到步骤；步骤本身 pass（assert 通过），但 HTTP 500 仍应展示 trace-box
     appendTraceEvent(id, { t: 'assert', after: 'a1', kind: 'api', pass: true, expect: { path: 'error', op: '==', value: 'internal' }, actual: 'internal', evidence: [{ req_id: 'r1' }] });
     const { json } = await report(id);
-    const traces = checkCards(renderDom(json)).flatMap(card => card.querySelectorAll('.trace-id'));
+    const traces = evidenceCards(evidenceDom(json)).flatMap(card => card.querySelectorAll('.trace-id'));
     expect(traces).toHaveLength(1);
     expect(traces[0]!.textContent).toContain('trace-err-500');
   });
@@ -772,7 +702,7 @@ describe('report 真实判定回归（review-r2 反例）', () => {
     appendTraceEvent(id, { t: 'action', id: 'a1', ts: 1, ts_end: 2, kind: 'click', intent: '动作-A', group: 'A', result: { ok: true }, requests: [] });
     appendTraceEvent(id, { t: 'assert', after: 'a1', kind: 'api', pass: true, expect: { path: 'data.tip', op: '==', value: 'ok' }, actual: 'ok', evidence: [{ req_id: 'r1' }] });
     const { json } = await report(id);
-    const traces = checkCards(renderDom(json)).flatMap(card => card.querySelectorAll('.trace-id'));
+    const traces = evidenceCards(evidenceDom(json)).flatMap(card => card.querySelectorAll('.trace-id'));
     expect(traces).toHaveLength(1);
     expect(traces[0]!.textContent).toContain('trace-blocked-200');
   });
@@ -787,7 +717,7 @@ describe('report 真实判定回归（review-r2 反例）', () => {
     appendTraceEvent(id, { t: 'action', id: 'a1', ts: 1, ts_end: 2, kind: 'click', intent: '动作-A', group: 'A', result: { ok: true }, requests: [], screenshot_path: sp });
     appendTraceEvent(id, { t: 'assert', after: 'a1', kind: 'api', pass: true, expect: { path: 'data.tip', op: '==', value: 'hello' }, actual: 'hello', evidence: [{ req_id: 'r1' }] });
     const { json } = await report(id);
-    const card = checkCards(renderDom(json))[0]!;
+    const card = evidenceCards(evidenceDom(json))[0]!;
     // focused 等价：断言路径、期望与实测在首屏对照里
     expect(card.textContent).toContain('data.tip');
     expect(card.textContent).toContain('hello');
@@ -823,7 +753,8 @@ describe('report 真实判定回归（review-r2 反例）', () => {
     appendTraceEvent(id, { t: 'assert', after: 'a1', kind: 'api', pass: true, expect: { path: 'b', op: '==', value: true }, actual: true, evidence: [{ req_id: 'r1' }] });
     appendTraceEvent(id, { t: 'assert', after: 'a1', kind: 'api', pass: true, expect: { path: 'x', op: '==', value: null }, actual: null, evidence: [{ req_id: 'r1' }] });
     const { json } = await report(id);
-    const facts = checkCards(renderDom(json)).flatMap(card => card.querySelectorAll('.facts').slice(0, 1));
+    const dom = renderDom(json), cards = checkCards(dom);
+    const facts = cards.map(card => { card.click(); return dom.el('evidence-panel').querySelector('.facts'); });
     const text = facts.map(item => item.textContent).join('');
     // 字符串与数值/布尔/null 保持类型区别
     expect(text).toContain('"hello"');
@@ -842,7 +773,7 @@ describe('report 真实判定回归（review-r2 反例）', () => {
     appendTraceEvent(id, { t: 'action', id: 'a1', ts: 1, ts_end: 2, kind: 'click', intent: '动作-A', group: 'A', result: { ok: true }, requests: [], screenshot_path: sp });
     appendTraceEvent(id, { t: 'assert', after: 'a1', kind: 'api', pass: true, expect: { path: 'data', op: 'exists' }, actual: null, evidence: [{ req_id: 'r1' }] });
     const { json } = await report(id);
-    const tech = checkCards(renderDom(json)).flatMap(card => card.querySelectorAll('.tech-evidence'))[0]!;
+    const tech = evidenceCards(evidenceDom(json)).flatMap(card => card.querySelectorAll('.tech-evidence'))[0]!;
     // 完整对象与数组原文默认折叠保留
     expect(tech.open).toBe(false);
     expect(tech.textContent).toContain('"list":[1,2]');
@@ -916,7 +847,7 @@ describe('report 真实判定回归（review-r2 反例）', () => {
     expect(dom.el('case-count').textContent).toContain('2 个用例');
     expect(dom.el('case-count').textContent).toContain('1 通过');
     expect(dom.el('case-count').textContent).toContain('1 失败');
-    expect(dom.el('cases-section').hidden).toBe(false);
+    expect(dom.el('cases').querySelectorAll('.case-row')).toHaveLength(2);
     expect(dom.el('context').textContent).toContain('接口监控');
     expect(checkCards(dom).map(card => card.textContent).join('')).toContain('接口断言');
   });
@@ -927,7 +858,8 @@ describe('report 真实判定回归（review-r2 反例）', () => {
       cases: [apiCase()],
       coverage: { plan: ['接口监控'], executed: ['接口监控'], missing: [], unplanned: [] },
     }));
-    const checks = checkCards(dom).map(card => card.textContent).join('');
+    selectCheck(dom);
+    const checks = checkCards(dom).map(card => card.textContent).join('') + dom.el('evidence-panel').textContent;
     expect(checks).toContain('接口断言 · GET /api/item/stock');
     expect(checks).toContain('接口状态');
     expect(checks).toContain('200');
@@ -936,7 +868,7 @@ describe('report 真实判定回归（review-r2 反例）', () => {
     expect(checks).toContain('0');
     expect(checks).not.toContain('技术字段');
     expect(checks).not.toContain('事件 ID');
-    const evidence = checkCards(dom).flatMap(card => card.querySelectorAll('.tech-evidence'))[0]!;
+    const evidence = evidenceCards(dom).flatMap(card => card.querySelectorAll('.tech-evidence'))[0]!;
     expect(evidence.open).toBe(false);
     expect(evidence.textContent).toContain('接口证据');
     expect(evidence.textContent).toContain('trace-api-1');
@@ -949,7 +881,7 @@ describe('report 真实判定回归（review-r2 反例）', () => {
     expect(stage).toContain('trace-api-1');
     expect(dom.html).not.toContain('id="image-tools"');
     expect(dom.html).not.toContain('id="enlarge"');
-    expect(dom.el('flow-replay').hidden).toBe(true);
+    expect(dom.el('flow-replay').disabled).toBe(true);
     expect(dom.html).not.toContain('id="autoplay"');
     expect(stage).not.toMatch(/\d+ 字符/);
   });

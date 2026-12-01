@@ -9,8 +9,8 @@ import { handleAuth } from './auth.js';
 import { handleSetup, handleDoctor } from './system.js';
 import { handlePage } from './page.js';
 import { handleAssert, handleCapture, handleMock } from './evidence.js';
-import { handleIr, handleJudge, handleRender } from './ir.js';
-import { handleCase, handleVerify, handleLand } from './cases.js';
+import { handleIr } from './ir.js';
+import { handleCase, handleVerify } from './cases.js';
 import { handleReport } from './report.js';
 
 // ── dispatch ──
@@ -34,11 +34,9 @@ export async function dispatch(argv: string[], deps?: import('./context.js').Rou
     case 'mock': return await handleMock(d, argv.slice(1));
     case 'report': return await handleReport(d, argv.slice(1));
     case 'ir': return await handleIr(d, argv.slice(1));
-    case 'judge': return await handleJudge(d, argv.slice(1));
     case 'case': return await handleCase(d, argv.slice(1));
-    case 'render': return await handleRender(d, argv.slice(1));
     case 'verify': return await handleVerify(d, argv.slice(1));
-    case 'land': return await handleLand(d, argv.slice(1));
+    case 'render': return emitError(d, 'RETIRED', 'render 已退役，请使用 verify --compile-only', undefined, 2);
     default: return emitError(d, 'USAGE', `未知命令: ${cmd}`, 'e2et commands --json', EXIT_USAGE);
   }
 }
@@ -61,30 +59,28 @@ export function cliHelp(): string {
     '  e2et page console -s <id> [--frame <desc>]  读取安全 Console 日志与完整性',
     '  e2et page execute -s <id> <expression> --intent "<desc>"  在页面上下文执行 JS 并返回结果',
     '  e2et page click -s <id> <target> --intent [--clicks 1|2]  点击元素（2 为真实双击）',
-    '  e2et page fill -s <id> <target> <value> --intent  填充字段',
+    '  e2et page fill -s <id> <target> <value> --intent [--mode type]  填充字段（type 为逐字符输入）',
+    '  e2et page select -s <id> <target> <option...> [--add] --intent  选择；--add 追加一个或多个',
     '  e2et page press -s <id> <key> --intent  按键',
     '  e2et assert style -s <id> <target> --property <css> --equals <value> [--pseudo before|after] [--all] [--frame <desc>]',
     '  e2et assert element -s <id> <target> --property <attr|count> --expect "<op> <value>" [--all] [--frame <desc>]',
+    '  e2et assert visibility -s <id> <target> --expect visible|hidden [--frame <desc>]  可见性断言',
     '  e2et assert console -s <id> --no-error [--scope session|action] [--frame <desc>]',
     '  e2et setup                        准备 workspace + 探测 Chrome/CDP（Skill 独立安装）',
     '  e2et auth login --url <http(s)-url>  有头登录生成专用 profile（完成 URL 条件，不保证业务已登录）',
     '  e2et auth export --out <file> --domain <domain>  从 profile 导出指定作用域 cookie 到 storageState',
     '  e2et auth import [<file>] [--domain <domain>]  从文件/stdin 导入登录态（裸 cookie 头需 --domain）',
     '  e2et auth import --chrome --url <http(s)-url> [--profile <dir>]  复制并验证 macOS Chrome 完整 profile',
-    '  e2et auth status                 探测现成端点、静态预判 auto 组合',
     '  e2et doctor                       只读端点与登录态检查（不启动浏览器）',
     '  e2et ir build -s <id> [--name <name>]   trace → 候选 IR v2（提炼结果供 Host 确认）',
     '  e2et ir check <ir-file> [--trace <id>]  对 IR 跑校验',
-    '  e2et judge <ir-file>                     技术证据可执行性判据',
-    '  e2et render <ir-file> [--output <dir>]   IR v2 → .test.ts（包裹式渲染）',
-    '  e2et verify <ir-file> [--auth <mode>] [--browser <mode>] [--auth-state <file>] [--output <dir>] [--skip-test]   ir check + judge + render + 本地 Playwright',
-    '  e2et land <ir-file> [--auth <mode>] [--browser <mode>] [--auth-state <file>] [--output <dir>] [--force]   verify 通过后落库（不自动 commit）',
+    '  e2et verify <ir-file> [--compile-only] [--auth <mode>] [--browser <mode>] [--auth-state <file>] [--output <dir>] [--save [--force]]   --compile-only 仅编译；默认完整回放；--save 原子落库',
     '  e2et --version',
     '',
     'Env:',
     '  E2ET_CDP_URL         直连已存活的 CDP endpoint',
     '  BROWSER_REMOTE_DEBUGGING_PORT  自动探测端口（默认 9222）',
-    '  E2ET_AUTH_STATE      imported/verify/land 的显式标准 storageState 路径',
+    '  E2ET_AUTH_STATE      imported/verify/case run 的显式标准 storageState 路径',
     '  BROWSER_EXECUTABLE_PATH   managed Chromium 可执行文件（优先）',
     '  PUPPETEER_EXECUTABLE_PATH managed Chromium 次优先',
     '  CHROME_EXECUTABLE_PATH    Chrome/Chromium 可执行文件覆盖',

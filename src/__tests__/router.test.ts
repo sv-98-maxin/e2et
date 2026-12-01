@@ -129,7 +129,7 @@ describe('router 信封与退出码', () => {
     const full = capture();
     expect(await dispatch(['commands', '--json'], full.deps)).toBe(0);
     const all = envelope(full.stdout).data.commands as CommandDef[];
-    expect(all).toHaveLength(58);
+    expect(all).toHaveLength(50);
 
     const group = capture();
     expect(await dispatch(['commands', 'page', '--json'], group.deps)).toBe(0);
@@ -180,9 +180,11 @@ describe('router 信封与退出码', () => {
     expect(names).toContain('doctor');
     expect(names).toContain('case list');
     expect(names).toContain('case run');
-    expect(names).toContain('render');
+    expect(names).not.toContain('render');
     expect(names).toContain('verify');
-    expect(names).toContain('land');
+    expect(names).not.toContain('land');
+    expect(names).toContain('assert visibility');
+    for (const retired of ['page type', 'page choose', 'assert visible', 'assert absent', 'assert toast', 'render']) expect(names).not.toContain(retired);
     expect(names).not.toContain('resolve-url');
     expect(names).not.toContain('source fetch');
     expect(names).not.toContain('ci run');
@@ -226,6 +228,30 @@ describe('router 信封与退出码', () => {
         { value_ref: '' },
         { value_from_action: '' },
       ]);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it('assert text --scope toast 路由到 assert.toast；--scope toast + --within 写前拒绝', async () => {
+    const c = capture();
+    const id = generateSessionId();
+    const socket = resolveSocketPath(id, ENV);
+    writeMeta({ id, pid: process.pid, socket, started_at: Date.now(), env: 'pre' }, ENV);
+    const requests: DaemonRequest[] = [];
+    const server = net.createServer((connection) => {
+      connection.on('data', (bytes) => {
+        const request = JSON.parse(bytes.toString()) as DaemonRequest;
+        requests.push(request);
+        connection.write(encodeLine({ id: request.id, ok: true, data: { pass: true } }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(socket, resolve));
+    try {
+      expect(await dispatch(['assert', 'text', '-s', id, '保存成功', '--scope', 'toast'], c.deps)).toBe(0);
+      expect(requests.map((r) => r.method)).toEqual(['assert.toast']);
+      expect(requests[0].params?.text).toBe('保存成功');
+      expect(await dispatch(['assert', 'text', '-s', id, '保存成功', '--scope', 'toast', '--within', '[1]'], c.deps)).toBe(2);
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
@@ -310,6 +336,121 @@ describe('page upload 多文件位置参数', () => {
   });
 });
 
+describe('第二批公共命令收敛', () => {
+  async function fakeDaemon(requests: DaemonRequest[]): Promise<{ id: string; close: () => Promise<void> }> {
+    const id = generateSessionId();
+    const socket = resolveSocketPath(id, ENV);
+    writeMeta({ id, pid: process.pid, socket, started_at: Date.now(), env: 'pre' }, ENV);
+    const server = net.createServer((connection) => {
+      connection.on('data', (bytes) => {
+        const request = JSON.parse(bytes.toString()) as DaemonRequest;
+        requests.push(request);
+        connection.write(encodeLine({ id: request.id, ok: true, data: { pass: true } }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(socket, resolve));
+    return {
+      id,
+      close: () => new Promise<void>((resolve) => server.close(() => resolve())).then(() => undefined),
+    };
+  }
+
+  it.each(['type', 'choose', 'visible', 'absent'])('退役 page/assert 叶子 %s → exit 2，且不连接 daemon', async (leaf) => {
+    const c = capture();
+    const request = leaf === 'type' || leaf === 'choose'
+      ? ['page', leaf, '-s', 's_x', 'target', 'value', '--intent', '旧入口']
+      : ['assert', leaf, '-s', 's_x', 'target'];
+    expect(await dispatch(request, c.deps)).toBe(2);
+    expect(envelope(c.stdout)).toMatchObject({ ok: false, error: { code: 'USAGE' } });
+  });
+
+  it.each([
+    { args: ['assert', 'toast', '-s', 's_x', '提示文本'], label: 'assert toast' },
+    { args: ['render', 'ir.json'], label: 'render' },
+  ] as const)('退役 $label → exit 2，且不连接 daemon', async ({ args }) => {
+    const c = capture();
+    expect(await dispatch([...args], c.deps)).toBe(2);
+    expect(envelope(c.stdout)).toMatchObject({ ok: false, error: { code: 'RETIRED' } });
+  });
+
+  it('fill 默认填值，--mode type 复用 page.type；非法/空 mode 写前拒绝', async () => {
+    const c = capture();
+    const requests: DaemonRequest[] = [];
+    const daemon = await fakeDaemon(requests);
+    try {
+      expect(await dispatch(['page', 'fill', '-s', daemon.id, 'input', 'abc', '--intent', '填'], c.deps)).toBe(0);
+      expect(await dispatch(['page', 'fill', '-s', daemon.id, 'input', 'abc', '--mode', 'type', '--intent', '输'], c.deps)).toBe(0);
+      expect(requests.map((request) => request.method)).toEqual(['page.fill', 'page.type']);
+      for (const mode of ['fill', '', 'type=true']) {
+        const bad = capture();
+        expect(await dispatch(['page', 'fill', '-s', 's_x', 'input', 'abc', '--mode', mode, '--intent', '坏'], bad.deps)).toBe(2);
+      }
+    } finally {
+      await daemon.close();
+    }
+  });
+
+  it('select 无 --add 保留单项私有参数；--add 复用 page.choose，多值与禁止引用矩阵在连接前拒绝', async () => {
+    const c = capture();
+    const requests: DaemonRequest[] = [];
+    const daemon = await fakeDaemon(requests);
+    try {
+      expect(await dispatch(['page', 'select', '-s', daemon.id, 'label=标签', 'A', '--value-ref', 'v', '--intent', '选'], c.deps)).toBe(0);
+      expect(await dispatch(['page', 'select', '-s', daemon.id, 'label=标签', '--value-ref', 'v', '--intent', '引用'], c.deps)).toBe(0);
+      expect(await dispatch(['page', 'select', '-s', daemon.id, 'label=标签', '--value-template', '${rand6}', '--intent', '模板'], c.deps)).toBe(0);
+      expect(await dispatch(['page', 'select', '-s', daemon.id, 'label=标签', '', '--intent', '空选项'], c.deps)).toBe(0);
+      expect(await dispatch(['page', 'select', '-s', daemon.id, 'label=标签', 'A', '--add', '--intent', '追加'], c.deps)).toBe(0);
+      expect(await dispatch(['page', 'select', '-s', daemon.id, 'label=标签', 'A', 'B', '--add', '--filter-text', 'B', '--intent', '追加多'], c.deps)).toBe(0);
+      expect(requests.map((request) => request.method)).toEqual(['page.select', 'page.select', 'page.select', 'page.select', 'page.choose', 'page.choose']);
+      expect(requests.map((request) => request.params)).toEqual([
+        expect.objectContaining({ option: 'A', value_ref: 'v' }),
+        expect.objectContaining({ value_ref: 'v' }),
+        expect.objectContaining({ value_template: '${rand6}' }),
+        expect.objectContaining({ option: '' }),
+        expect.objectContaining({ options: ['A'] }),
+        expect.objectContaining({ options: ['A', 'B'], filter_text: 'B' }),
+      ]);
+      for (const args of [
+        ['label=标签', '--intent', '缺值'],
+        ['label=标签', '--add', '--intent', '追加缺值'],
+        ['label=标签', '--add', '--value-ref', 'v', '--intent', '追加引用'],
+        ['label=标签', '--add', '--value-template', '${rand6}', '--intent', '追加模板'],
+        ['label=标签', 'A', 'B', '--intent', '多项无add'],
+        ['label=标签', 'A', 'B', '--add=false', '--intent', '显式false两项'],
+        ['label=标签', 'A', '--add', '--value-ref', '', '--intent', '空引用'],
+        ['label=标签', 'A', '--add', '--value-template', '', '--intent', '空模板'],
+      ]) {
+        const bad = capture();
+        expect(await dispatch(['page', 'select', '-s', 's_x', ...args], bad.deps)).toBe(2);
+      }
+    } finally {
+      await daemon.close();
+    }
+  });
+
+  it('assert visibility 映射原 visible/absent 方法；缺 expect 或非法值连接前拒绝', async () => {
+    const c = capture();
+    const requests: DaemonRequest[] = [];
+    const daemon = await fakeDaemon(requests);
+    try {
+      expect(await dispatch(['assert', 'visibility', '-s', daemon.id, 'target', '--expect', 'visible'], c.deps)).toBe(0);
+      expect(await dispatch(['assert', 'visibility', '-s', daemon.id, 'target', '--expect', 'hidden'], c.deps)).toBe(0);
+      expect(requests.map((request) => request.method)).toEqual(['assert.visible', 'assert.absent']);
+      for (const args of [['target'], ['target', '--expect', 'absent'], ['target', '--expect', '']]) {
+        const bad = capture();
+        expect(await dispatch(['assert', 'visibility', '-s', 's_x', ...args], bad.deps)).toBe(2);
+      }
+    } finally {
+      await daemon.close();
+    }
+  });
+
+  it.each(['--add=yes', '--add=', '--add=nope'])('--add 非法显式值 %s → exit 2', async (flag) => {
+    const c = capture();
+    expect(await dispatch(['page', 'select', '-s', 's_x', 'target', 'A', flag, '--intent', '坏'], c.deps)).toBe(2);
+  });
+});
+
 // —— --wait-timeout-ms（P3 timeout 契约）——
 describe('--wait-timeout-ms 发现与 CLI 边界', () => {
   it('commands --json 发现 --wait-timeout-ms（仅 runAction 命令）', async () => {
@@ -347,6 +488,36 @@ describe('--wait-timeout-ms 发现与 CLI 边界', () => {
     const c = capture();
     const code = await dispatch(['page', 'switch-tab', '-s', 's_x', '--intent', 'x', '--wait-timeout-ms', '1000'], c.deps);
     expect(code).toBe(2);
+  });
+
+  it('fill-form CLI 聚合重复 --field，保留空值与同名最后值', async () => {
+    const c = capture();
+    const id = generateSessionId();
+    const socket = resolveSocketPath(id, ENV);
+    writeMeta({ id, pid: process.pid, socket, started_at: Date.now(), env: 'pre' }, ENV);
+    let request: DaemonRequest | undefined;
+    const server = net.createServer((connection) => {
+      connection.on('data', (bytes) => {
+        request = JSON.parse(bytes.toString()) as DaemonRequest;
+        connection.write(encodeLine({ id: request.id, ok: true, data: {} }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(socket, resolve));
+    try {
+      expect(await dispatch(['page', 'fill-form', '-s', id,
+        '--field', '字段A=A甲', '--field=字段B=', '--field', '字段A=A乙', '--intent', '显式填表'], c.deps)).toBe(0);
+      expect(request?.params).toMatchObject({ fields: { 字段A: 'A乙', 字段B: '' }, intent: '显式填表' });
+      expect(request?.params).not.toHaveProperty('scope');
+      expect(request?.params).not.toHaveProperty('skip');
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it.each(['--scope', '--skip'])('fill-form 已移除参数 %s → USAGE，连接前拒绝', async (flag) => {
+    const c = capture();
+    expect(await dispatch(['page', 'fill-form', '-s', 's_x', '--field', '字段A=A甲', '--intent', '旧参数', flag, 'x'], c.deps)).toBe(2);
+    expect(envelope(c.stdout)).toMatchObject({ ok: false, error: { code: 'USAGE' } });
   });
 });
 

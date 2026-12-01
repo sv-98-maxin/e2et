@@ -93,6 +93,13 @@ export function parseEqualsScalar(raw: string): { ok: true; value: string | numb
   return { ok: true, value: v as string | number | boolean | null };
 }
 
+export function parseBooleanFlag(raw: string | undefined, name: string): { ok: true; value: boolean } | { ok: false; message: string } {
+  if (raw === undefined) return { ok: true, value: false };
+  if (raw === 'true') return { ok: true, value: true };
+  if (raw === 'false') return { ok: true, value: false };
+  return { ok: false, message: `${name} 只接受裸 flag 或 true|false，收到: ${raw}` };
+}
+
 export function collectCommon(values: Record<string, string>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   if (values['--wait-api']) out.wait_api = values['--wait-api'];

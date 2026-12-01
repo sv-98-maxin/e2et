@@ -73,7 +73,7 @@ export type Check = CheckAssert | CheckCapture;
 
 export type Action =
   | 'open' | 'click' | 'double_click' | 'type' | 'fill' | 'press' | 'select' | 'choose'
-  | 'date' | 'category' | 'upload' | 'fill_form' | 'hover' | 'scroll'
+  | 'category' | 'upload' | 'fill_form' | 'hover' | 'scroll'
   | 'switch_tab' | 'back' | 'refresh';
 
 export interface Creates { entity: string; path: string; }
@@ -175,7 +175,7 @@ export interface RefIdentity {
 
 /** §8 输出合同：明确可保存输出的 action kind（switch_tab 输出接线归 B 批，仅常量占位） */
 export const ACTION_OUTPUT_KINDS: readonly string[] = [
-  'open', 'type', 'fill', 'select', 'date', 'choose', 'category', 'fill_form', 'scroll', 'back', 'refresh', 'switch_tab',
+  'open', 'type', 'fill', 'select', 'choose', 'category', 'fill_form', 'scroll', 'back', 'refresh', 'switch_tab',
 ];
 
 

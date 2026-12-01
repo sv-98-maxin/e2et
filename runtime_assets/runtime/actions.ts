@@ -9,7 +9,7 @@ import type { ValueContext } from './value.js';
 import type { RequestTracker } from './request-tracker.js';
 import { resolveLocatorWithFallback, resolveFrame } from './locator.js';
 import { AUTH_DATA_NOT_REPLAYABLE } from './shared/element-value.js';
-import { resolveWriteTarget, prepareWriteTargetEval, assertWriteReadyEval, writeNativeValueEval, readWriteTarget, scrollWindowEval, type WriteInput, type WriteTarget, scrollElement, centerElement, scrollWindow, type ScrollInput } from './shared/dom-actions.js';
+import { resolveWriteTarget, checkWriteTargetEval, prepareWriteTargetEval, assertWriteReadyEval, writeNativeValueEval, readWriteTarget, scrollWindowEval, type WriteInput, type WriteTarget, scrollElement, centerElement, scrollWindow, type ScrollInput } from './shared/dom-actions.js';
 import {
   selectNativeOptionEval, readNativeOptionsEval, applyNativeSelectionEval,
   readSelectRootStateEval, optionDisabledReasonEval, isElementVisibleEval,
@@ -31,6 +31,7 @@ import { hoverEnter, hoverLeave, isHoverRelated } from './shared/dom-actions.js'
 import type { ReportEvent } from './shared/report-model.js';
 
 const prepareInputEval = prepareWriteTargetEval();
+const checkInputEval = checkWriteTargetEval();
 const inputReadyEval = assertWriteReadyEval();
 const nativeInputEval = writeNativeValueEval();
 
@@ -740,14 +741,6 @@ export async function executeAction(
       }
       return { outputValue: JSON.stringify(picked) };
     }
-    case 'date': {
-      // 基础版：fill ISO 日期字符串（中央守卫保证 step.value 存在，不回退 args.value 槽）
-      const loc = await actionLocator();
-      const val = resolveValue(step.value!);
-      console.log(`📝 日期 (step: ${step.id})`);
-      await writeValue(page, loc, { value: val, mode: 'fill' }, recordInput, actionOptions());
-      return { resolvedValue: val };
-    }
     case 'category': {
       const loc = await actionLocator();
       const path = Array.isArray(args.path) ? args.path.map(String) : [];
@@ -806,10 +799,15 @@ export async function executeAction(
     }
     case 'fill_form': {
       const fields = (args.fields ?? {}) as Record<string, Value>;
+      const preflightLocators = args.field_preflight_locators as Record<string, Locator>;
       const fieldLocators = (args.field_locators ?? {}) as Record<string, unknown>;
       const order = Array.isArray(args.field_order) ? args.field_order.map(String) : [];
       if (order.length === 0) throw new Error(`❌ fill_form 缺 field_order 执行事实 (step: ${step.id})`);
       console.log(`📝 填表单: ${order.join(', ')}`);
+      // 必须用初始身份预检；前一字段输入事件可能改变后一字段的实际写入身份。
+      for (const name of order) {
+        await resolveLocator(page, preflightLocators[name], step.frame).evaluate(checkInputEval);
+      }
       // §4：严格按 field_order 依次 resolveLocator(page, field_locators[name], step.frame)
       // + vctx.resolve + 共源 writeValue；不调用 page.getByLabel、不重排（数字 key 的
       // Object.entries 顺序不是录制时真实写入顺序）

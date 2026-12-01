@@ -5,8 +5,6 @@ import { emitError, emitOk, EXIT_ENV, EXIT_USAGE, EXIT_VALIDATION, type Deps } f
 import {
   importAuth,
   resolveSessionCandidates,
-  autoAuthOrder,
-  staticAuthSourceState,
   resolveAuthPath,
   AuthUsageError,
 } from '../auth-resolve.js';
@@ -36,13 +34,12 @@ export function redactEndpoint(url: string | null | undefined): string | null {
 
 export async function handleAuth(d: Deps, argv: string[]): Promise<number> {
   const sub = argv[0];
-  if (!sub) return emitError(d, 'USAGE', 'auth 需要子命令 (import|login|export|status)', undefined, EXIT_USAGE);
+  if (!sub) return emitError(d, 'USAGE', 'auth 需要子命令 (import|login|export)', undefined, EXIT_USAGE);
   switch (sub) {
     case 'import': return await authImport(d, argv.slice(1));
     case 'login': return await authLoginCmd(d, argv.slice(1));
     case 'export': return await authExportCmd(d, argv.slice(1));
-    case 'status': return authStatus(d, argv.slice(1));
-    default: return emitError(d, 'USAGE', `auth 未知子命令: ${sub}`, 'login|export|import|status', EXIT_USAGE);
+    default: return emitError(d, 'USAGE', `auth 未知子命令: ${sub}`, 'login|export|import', EXIT_USAGE);
   }
 }
 
@@ -230,20 +227,5 @@ export async function autoSelection(env: NodeJS.ProcessEnv) {
     auth_source: candidate.valid[0],
   } : null;
   return { candidates, candidate, selected };
-}
-
-async function authStatus(d: Deps, argv: string[]): Promise<number> {
-  const { errors } = parseArgs(argv, getArgs('auth', 'status'));
-  if (errors.length) return emitError(d, 'USAGE', errors.join('; '), undefined, EXIT_USAGE);
-  const env = d.env;
-  const sources = autoAuthOrder().map((source) => staticAuthSourceState(source, env));
-  const { candidates, candidate, selected } = await autoSelection(env);
-  const visibleBrowser = candidate ?? candidates.find((item) => !item.unavailable);
-  return emitOk(d, {
-    sources,
-    browser: visibleBrowser ? { kind: visibleBrowser.browser.kind, ...(visibleBrowser.browser.kind === 'existing' ? { endpoint: redactEndpoint(visibleBrowser.browser.endpoint) } : {}) } : null,
-    auto_selected: selected,
-    remediation: selected ? [] : ['auth login', 'auth import'],
-  });
 }
 

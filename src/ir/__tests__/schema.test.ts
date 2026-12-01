@@ -114,6 +114,23 @@ describe('IRv2 schema 合法', () => {
 });
 
 describe('IRv2 schema 拒绝', () => {
+  it('date 动作明确拒绝，保留日期模板和原生日期值', () => {
+    const ir = baseIR();
+    ir.steps[0] = { ...ir.steps[0], action: 'date' as never };
+    const parsed = parseIRv2(ir);
+    expect(parsed.ok).toBe(false);
+    expect(parsed.ok ? [] : parsed.error.issues.some(issue => issue.path.includes('action'))).toBe(true);
+
+    const fill = baseIR();
+    fill.steps[0] = {
+      ...fill.steps[0],
+      action: 'fill',
+      locator: { role: 'textbox', name: '日期' },
+      value: { template: '${date:YYYY-MM-DD}' },
+    };
+    expect(parseIRv2(fill).ok).toBe(true);
+  });
+
   it('schema_version 非 2 拒', () => {
     const ir = baseIR() as unknown as Record<string, unknown>;
     ir.schema_version = 1;

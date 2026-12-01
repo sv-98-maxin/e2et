@@ -99,9 +99,9 @@ export function readFullCase(irFile: string): CaseSnapshot | LoadFailure {
   } catch {
     return loadFailure('CHECK_FAILED', 'trace 读取失败');
   }
-  const checked = checkIr(ir, { trace });
-  if (!checked.passed || checked.skipped.length) return loadFailure('CHECK_FAILED', 'ir check 未通过', JSON.stringify(checked));
   const judged = judgeIr(ir, { trace });
+  const checked = judged.checked;
+  if (!checked.passed || checked.skipped.length) return loadFailure('CHECK_FAILED', 'ir check 未通过', JSON.stringify(checked));
   if (!judged.regressible) return loadFailure('JUDGE_REJECTED', 'judge 判拒', JSON.stringify(judged.reasons));
 
   const fixtures = new Map<string, Buffer>();

@@ -11,7 +11,7 @@ import {
 } from '../browser/interactions.js';
 import {
   fillNode, uploadFiles, hoverNode, scrollNode, backHistory, refreshPage,
-  chooseOptions, setDateValue, pickCategory, fillFormByScope,
+  chooseOptions, pickCategory, fillForm,
 } from '../browser/actions.js';
 import { collectPageState, type FrameDesc, type PageState } from '../browser/page-state.js';
 import { FrameUnavailableError } from '../browser/frame-view.js';
@@ -520,13 +520,6 @@ export class PageCommands {
           return { target: t, picked, output_value: JSON.stringify(picked), selection };
         });
       }
-      case 'page.date':
-        return runner.run(req, 'date', onWaitStarted, async ({ cdp, target, recordInput }) => {
-          const value = String(req.params?.value ?? '');
-          const t = await page.resolveTargetInfo(target, cdp);
-          const set = await setDateValue(cdp, t.backendNodeId, value, recordInput);
-          return { target: t, value: set, resolved_value: value };
-        });
       case 'page.category': {
         const pathValue = Array.isArray(req.params?.path) ? req.params.path.map((p) => String(p)) : [];
         return runner.run(req, 'category', onWaitStarted, async ({ cdp, target, recordSelection }) => {
@@ -536,12 +529,13 @@ export class PageCommands {
         });
       }
       case 'page.fill-form': {
-        const scope = String(req.params?.scope ?? 'required') as 'required' | 'all' | 'targeted';
+        if (Object.hasOwn(req.params ?? {}, 'scope') || Object.hasOwn(req.params ?? {}, 'skip')) {
+          return Promise.resolve(this.fail(req, 'BAD_REQUEST', 'fill-form 不支持 scope/skip，只接受显式 fields'));
+        }
         const fields = parseFieldMap(req.params?.fields);
-        const skip = parseStringList(req.params?.skip);
         return runner.run(req, 'fill_form', onWaitStarted, async ({ cdp, recordFilled, recordInput }) => {
           const getElements = async () => (await collectPageState(cdp)).elements;
-          const filled = await fillFormByScope(cdp, { scope, fields, skip }, getElements, recordFilled, recordInput);
+          const filled = await fillForm(cdp, { fields }, getElements, recordFilled, recordInput);
           return { filled, output_value: JSON.stringify(Object.fromEntries(filled.map((field) => [field.name, field.value]))) };
         });
       }

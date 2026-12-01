@@ -40,7 +40,7 @@ export type BuildResult = BuildFailure | BuildSuccess;
 // spec 2.3 action 集合
 const ACTION_SET = new Set([
   'open', 'click', 'double_click', 'type', 'fill', 'press', 'select', 'choose',
-  'date', 'category', 'upload', 'fill_form', 'hover', 'scroll',
+  'category', 'upload', 'fill_form', 'hover', 'scroll',
   'switch_tab', 'back', 'refresh',
 ]);
 
@@ -215,7 +215,7 @@ function traceAssertValueToIR(
 }
 
 /** Phase2：值来源可引用的动作（只允许明确产生字符串输入值的五类） */
-const VALUE_ACTION_KINDS = new Set(['open', 'type', 'fill', 'select', 'date']);
+const VALUE_ACTION_KINDS = new Set(['open', 'type', 'fill', 'select']);
 
 /** trace assert.expect → IR assert（spec 2.6）。kind 一一对应，结构转译。
  *  bindings: 当前用户变量名→raw 绑定（按事件时序更新，仅前向校验用，不做 raw 反查）。 */
@@ -527,18 +527,25 @@ export async function buildIr(sessionId: string, opts: BuildOptions = {}): Promi
       }
       args.fields = fields;
     }
-    // §4/F10：每字段用自身 field_targets 还原 field_locators[name]（实际写时已验证候选，
-    // 不按 action target/字段名猜 locator）；field_order 原样透传，Source 记录真实顺序
-    if (a.kind === 'fill_form' && args.field_targets && typeof args.field_targets === 'object') {
-      const fieldLocators: Record<string, unknown> = Object.create(null);
-      for (const [name, raw] of Object.entries(args.field_targets as Record<string, unknown>)) {
-        const loc = raw && typeof raw === 'object' ? targetToLocator({ target: raw as ActionEvent['target'] }) : undefined;
-        if (!loc || !LocatorSchema.safeParse(loc).success) {
-          return { ok: false, error: { code: 'INSUFFICIENT_EVIDENCE', message: `表单字段 ${name} 缺可还原定位（field_targets 无已验证候选）` } };
+    // 初始预检与实际写入分别从自身已验证候选投影；field_order 保留真实 DOM 顺序。
+    if (a.kind === 'fill_form') {
+      for (const [targetKey, locatorKey] of [['field_preflight_targets', 'field_preflight_locators'], ['field_targets', 'field_locators']]) {
+        const targets = args[targetKey];
+        const fieldKeys = Object.keys((args.fields ?? {}) as Record<string, unknown>);
+        if (!targets || typeof targets !== 'object' || Array.isArray(targets) || fieldKeys.length === 0
+          || !isDeepStrictEqual(Object.keys(targets).sort(), fieldKeys.sort())) {
+          return { ok: false, error: { code: 'INSUFFICIENT_EVIDENCE', message: `表单动作 ${a.id} 缺完整 ${targetKey} 定位事实，需要重录` } };
         }
-        fieldLocators[name] = loc;
+        const locators: Record<string, unknown> = Object.create(null);
+        for (const [name, raw] of Object.entries(targets)) {
+          const loc = raw && typeof raw === 'object' ? targetToLocator({ target: raw as ActionEvent['target'] }) : undefined;
+          if (!loc || !LocatorSchema.safeParse(loc).success) {
+            return { ok: false, error: { code: 'INSUFFICIENT_EVIDENCE', message: `表单字段 ${name} 缺可还原定位（${targetKey} 无已验证候选）` } };
+          }
+          locators[name] = loc;
+        }
+        args[locatorKey] = locators;
       }
-      args.field_locators = fieldLocators;
     }
     if (a.kind === 'select' || a.kind === 'choose' || a.kind === 'category') {
       const gate = selectionEvidenceGate(a, args);

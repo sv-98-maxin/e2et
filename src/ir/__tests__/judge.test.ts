@@ -3,13 +3,27 @@
  * 新语义：不判业务完整性（不强制 creates 闭环/唯一性字段/固定数据），保留技术门禁；
  * checkIr 的 failures/skipped 成为 judge 不通过原因。
  */
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
 import { judgeIr as judge } from '../judge.js';
 import { parseTrace, type ParsedTrace } from '../trace-reader.js';
 import { type IRv2, type Step } from '../schema.js';
+import * as checkModule from '../check.js';
 
-function judgeTrace(): ParsedTrace {
-  return parseTrace([
+const homes: string[] = [];
+let previousHome: string | undefined;
+afterEach(() => {
+  vi.restoreAllMocks();
+  if (previousHome === undefined) delete process.env.E2ET_HOME;
+  else process.env.E2ET_HOME = previousHome;
+  previousHome = undefined;
+  for (const home of homes.splice(0)) fs.rmSync(home, { recursive: true, force: true });
+});
+
+function judgeEvents(): unknown[] {
+  return [
     { t: 'session', schema_version: 3, session_id: 's_j', env: 'pre', tool_version: '0.6.0', auth_source: 'profile', browser_source: 'chrome-profile' },
     { t: 'action', id: 'a1', kind: 'open', intent: '打开', nav: 'n1', settled_by: [{ kind: 'url', url: 'x' }] },
     { t: 'action', id: 'a2', kind: 'fill', intent: '填写名称', nav: 'n1', target: { matches: 1, candidates: [{ by: 'role', role: 'textbox', name: '商品名称', matches: 1 }] }, creates: { entity: 'item', path: '/api/item/publish/commit.json' }, settled_by: [{ kind: 'request', ref: 'r1', ms: 840 }] },
@@ -18,7 +32,11 @@ function judgeTrace(): ParsedTrace {
     { t: 'assert', after: 'a2', kind: 'toast', expect: '提交成功', pass: true },
     { t: 'capture', after: 'a2', as: 'itemId', replayable: true, result: { ok: true, value: '1', from: { path: '/api/item/publish/commit.json', nav: 'n1', call_index: 1, req_id: 'r1' }, lineage: 'created', path: 'data.id' } },
     { t: 'session_end', result: 'pass', mocked: false },
-  ]);
+  ];
+}
+
+function judgeTrace(): ParsedTrace {
+  return parseTrace(judgeEvents() as any);
 }
 
 /** 只读用例的极简 trace（单个 toast 断言，与 readonlyIR 的 checks 一一对应） */
@@ -35,6 +53,21 @@ function readonlyTrace(): ParsedTrace {
 
 function judgeIr(input: unknown) {
   return judge(input, { trace: judgeTrace() });
+}
+
+function writeProvenanceTrace(events: unknown[], sessionId = 's_j'): string {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'judge-fallback-'));
+  homes.push(home);
+  const dir = path.join(home, 'workspace', 'traces', sessionId);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'trace.jsonl'), events.map(event => JSON.stringify(event)).join('\n') + '\n');
+  return home;
+}
+
+function withHome<T>(home: string, run: () => T): T {
+  previousHome ??= process.env.E2ET_HOME;
+  process.env.E2ET_HOME = home;
+  return run();
 }
 
 function step(partial: Partial<Step> & { id: string; action: Step['action']; trace_ref: string }): Step {
@@ -93,6 +126,59 @@ describe('judge 正常判绿', () => {
     const r = judge(readonlyIR(), { trace: readonlyTrace() });
     expect(r.regressible).toBe(true);
     expect(r.reasons).toEqual([]);
+  });
+});
+
+describe('judge 单次完整校验与 provenance fallback', () => {
+  it('合法 IR 每次只调用一次 checkIr，并返回同一份真实 checked', () => {
+    const spy = vi.spyOn(checkModule, 'checkIr');
+    const r = judgeIr(happyPathIR());
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(r.checked).toEqual(spy.mock.results[0]?.value);
+  });
+
+  it('trace 读取错误形成真实 checked/skipped，且只调用一次 checkIr', () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'judge-corrupt-'));
+    homes.push(home);
+    const dir = path.join(home, 'workspace', 'traces', 's_j');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'trace.jsonl'), '{broken\n');
+    const spy = vi.spyOn(checkModule, 'checkIr');
+    const r = withHome(home, () => judge(happyPathIR()));
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(r.checked).toEqual(spy.mock.results[0]?.value);
+    expect(r.checked.passed).toBe(true);
+    expect(r.checked.skipped.some(item => item.includes('trace-absent'))).toBe(true);
+    expect(r.regressible).toBe(false);
+    expect(r.reasons.some(reason => reason.includes('trace 校验失败'))).toBe(true);
+  });
+
+  it('schema 错误仍调用真实 checkIr，不伪造 passed/checked', () => {
+    const spy = vi.spyOn(checkModule, 'checkIr');
+    const r = judge({ schema_version: 3 });
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(r.checked.passed).toBe(false);
+    expect(r.checked.failures.some(failure => failure.rule === 'schema')).toBe(true);
+    expect(r.checked).toEqual(spy.mock.results[0]?.value);
+    expect(r.regressible).toBe(false);
+  });
+
+  it('未传 opts.trace 时读取 provenance 对应真实 trace 并通过', () => {
+    const home = writeProvenanceTrace(judgeEvents());
+    const r = withHome(home, () => judge(happyPathIR()));
+    expect(r.checked.passed).toBe(true);
+    expect(r.checked.skipped).toEqual([]);
+    expect(r.regressible).toBe(true);
+  });
+
+  it('provenance trace 缺文件时返回真实 checked/skipped，不伪造通过', () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'judge-missing-'));
+    homes.push(home);
+    const r = withHome(home, () => judge(happyPathIR()));
+    expect(r.checked.passed).toBe(true);
+    expect(r.checked.skipped.some(item => item.includes('trace-absent'))).toBe(true);
+    expect(r.regressible).toBe(false);
+    expect(r.reasons).toContain('缺关联 trace');
   });
 });
 

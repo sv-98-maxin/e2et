@@ -184,7 +184,15 @@ describe('道 4 value 一致性', () => {
   it.each(['value', 'fields', 'assert'])('finding 9：%s 引用后续才定义的变量拒绝', (where) => {
     const ir = baseIR();
     if (where === 'value') ir.steps[0].value = { ref: 'title' };
-    if (where === 'fields') { ir.steps[0].action = 'fill_form'; ir.steps[0].args = { fields: { 商品名称: { ref: 'title' } }, field_locators: { 商品名称: { role: 'textbox', name: '商品名称' } }, field_order: ['商品名称'], scope: 'targeted' }; }
+    if (where === 'fields') {
+      ir.steps[0].action = 'fill_form';
+      ir.steps[0].args = {
+        fields: { 商品名称: { ref: 'title' } },
+        field_preflight_locators: { 商品名称: { role: 'textbox', name: '商品名称' } },
+        field_locators: { 商品名称: { role: 'textbox', name: '商品名称' } },
+        field_order: ['商品名称'],
+      };
+    }
     if (where === 'assert') ir.steps[0].checks = [{ assert: { field_value: { label: '名称', value: { ref: 'title' }, locator: { role: 'textbox', name: '商品名称' }, read_mode: 'value' } } }];
     const result = checkIr(ir);
     expect(result.passed).toBe(false);

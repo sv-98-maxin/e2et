@@ -279,7 +279,6 @@ describe('actions', () => {
     const step: Step = {
       id: 's1', intent: '填表', action: 'fill_form', trace_ref: 'a1',
       args: {
-        scope: 'targeted',
         fields: {
           '商品名': { literal: '苹果' },
           '价格': { literal: '9.9' },
@@ -288,14 +287,103 @@ describe('actions', () => {
           '商品名': { role: 'textbox', name: '商品名' },
           '价格': { role: 'textbox', name: '价格' },
         },
+        field_preflight_locators: {
+          '商品名': { role: 'textbox', name: '商品名' },
+          '价格': { role: 'textbox', name: '价格' },
+        },
         field_order: ['商品名', '价格'],
       },
     };
     const res = await executeAction(page, mockContext(), step, createValueContext(), new RequestTracker(), '/tmp', undefined, recordInput);
-    expect(page.getByRole).toHaveBeenCalledTimes(2);
+    expect(page.getByRole).toHaveBeenCalledTimes(4);
     expect(page.getByRole).toHaveBeenCalledWith('textbox', { name: '商品名', exact: true, includeHidden: false });
     expect(page.getByRole).toHaveBeenCalledWith('textbox', { name: '价格', exact: true, includeHidden: false });
     expect(res.outputValue).toBe(JSON.stringify({ '商品名': '苹果', '价格': '9.9' }));
+  });
+
+  it('fill_form 全部预检通过后才开始第一次写入', async () => {
+    const page = mockPage();
+    const commits: InputCommit[] = [];
+    page.getByRole.mockImplementation((role: string, options: { name: string }) => {
+      expect(role).toBe('textbox');
+      const locator = makeChainable();
+      locator.evaluate.mockImplementation(async (fn: Function) => {
+        if (!String(fn).includes('guardWriteTarget')) return {};
+        if (options.name === '字段B') throw new Error('NOT_INTERACTABLE: readonly');
+        return 'text';
+      });
+      return locator;
+    });
+    const step: Step = {
+      id: 's1', intent: '填表', action: 'fill_form', trace_ref: 'a1',
+      args: {
+        fields: { '字段A': { literal: 'A甲' }, '字段B': { literal: 'B甲' } },
+        field_preflight_locators: {
+          '字段A': { role: 'textbox', name: '字段A' },
+          '字段B': { role: 'textbox', name: '字段B' },
+        },
+        field_locators: {
+          '字段A': { role: 'textbox', name: '字段A' },
+          '字段B': { role: 'textbox', name: '字段B已改名' },
+        },
+        field_order: ['字段A', '字段B'],
+      },
+    };
+    await expect(executeAction(page, mockContext(), step, createValueContext(), new RequestTracker(), '/tmp', undefined, commit => commits.push(commit)))
+      .rejects.toThrow('NOT_INTERACTABLE');
+    expect(commits).toHaveLength(0);
+  });
+
+  it('fill_form 预检使用初始 B，实际写入使用改名后的 B', async () => {
+    const page = mockPage();
+    const writes: string[] = [];
+    page.getByRole.mockImplementation((_role: string, options: { name: string }) => {
+      const locator = makeChainable();
+      let value = '';
+      locator.elementHandle.mockImplementation(async () => {
+        const leaf: any = {
+          asElement: () => leaf,
+          evaluate: vi.fn(async (fn: Function, arg?: string) => {
+            const source = String(fn);
+            if (source.includes('guardWriteTarget') && source.includes('assertWriteReady')) return 'text';
+            if (source.includes('preventDefault') || source.includes('InputEvent')) {
+              value = arg ?? '';
+              writes.push(`${options.name}=${value}`);
+            }
+            if (source.includes('dispatchEvent') && source.includes('HTMLInputElement')) {
+              value = arg ?? '';
+              writes.push(`${options.name}=${value}`);
+            }
+            if (source.includes('return leaf.value')) return value;
+            return { selector: 'input' };
+          }),
+          dispose: vi.fn(async () => {}),
+        };
+        return { evaluateHandle: vi.fn(async () => leaf), dispose: vi.fn(async () => {}) };
+      });
+      locator.evaluate.mockImplementation(async (fn: Function) => String(fn).includes('guardWriteTarget') ? 'text' : {});
+      return locator;
+    });
+    page.keyboard.insertText = vi.fn(async (value: string) => { writes.push(`input=${value}`); });
+    const step: Step = {
+      id: 's1', intent: '填表', action: 'fill_form', trace_ref: 'a1',
+      args: {
+        fields: { '字段B': { literal: 'B甲' }, '字段A': { literal: 'A甲' } },
+        field_preflight_locators: {
+          '字段B': { role: 'textbox', name: '字段B' },
+          '字段A': { role: 'textbox', name: '字段A' },
+        },
+        field_locators: {
+          '字段B': { role: 'textbox', name: '字段B已改名' },
+          '字段A': { role: 'textbox', name: '字段A' },
+        },
+        field_order: ['字段A', '字段B'],
+      },
+    };
+    const res = await executeAction(page, mockContext(), step, createValueContext(), new RequestTracker(), '/tmp', undefined, recordInput);
+    expect(page.getByRole.mock.calls.map(call => call[1].name)).toEqual(['字段A', '字段B', '字段A', '字段B已改名']);
+    expect(writes).toEqual(['input=A甲', 'input=B甲']);
+    expect(res.outputValue).toBe(JSON.stringify({ '字段A': 'A甲', '字段B': 'B甲' }));
   });
 });
 
@@ -516,12 +604,12 @@ describe('actions fallback 原生预算', () => {
     }
   });
 
-  it('date 带 fallback：定位消耗预算后固定实际输入叶', async () => {
+  it('fill 日期带 fallback：定位消耗预算后固定实际输入叶', async () => {
     const { clock, restore } = useClock();
     try {
       const { page, writes } = budgetPage(clock);
       const step: Step = {
-        id: 's1', intent: '日期', action: 'date', trace_ref: 'a1',
+        id: 's1', intent: '日期', action: 'fill', trace_ref: 'a1',
         locator: { role: 'textbox', name: 'frame-input' },
         fallback: [{ text: 'frame-input' }],
         value: { literal: '2026-01-01' },

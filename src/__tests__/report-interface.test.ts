@@ -1,0 +1,234 @@
+import { describe, expect, it } from 'vitest';
+import type { ReportCase, ReportData } from '../shared/report-model.js';
+import { renderDom } from './helpers/report-dom.js';
+
+const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M8AAAMBAQDJ/pLvAAAAAElFTkSuQmCC';
+function testCase(id: string, result: ReportCase['result'] = 'PASS'): ReportCase {
+  return { id, name: id, result, url: `https://example.test/${id}`, steps: [{ index: 1, action: id, status: result.toLowerCase() as 'pass', duration: '1s', observation: '', group: 'check', eventIds: ['a1', 'as1'], actionIds: ['a1'] }],
+    events: [
+      { id: 'a1', actionId: 'a1', sequence: 1, type: 'action', kind: 'open', intent: `打开 ${id}`, status: 'pass', executed: true, startedAt: 1000, endedAt: 2000 },
+      { id: 'as1', actionId: 'a1', sequence: 2, group: 'check', type: 'assert', kind: 'data', status: result === 'FAIL' ? 'fail' : 'pass', executed: true, expect: { equals: 10 }, resolvedExpected: 10, actual: result === 'FAIL' ? 8 : 10, actualStatus: 'present' },
+    ], images: [{ id: 'i1', eventId: 'a1', actionId: 'a1', sequence: 1, src: PNG, phase: 'after_action' }],
+    flow: { startedAt: 1000, endedAt: 8000, frames: [{ src: PNG, startedAt: 1000 }, { src: PNG, startedAt: 6000 }] },
+  };
+}
+function report(cases = [testCase('库存', 'FAIL')]): ReportData {
+  return { report_schema_version: 2, title: '商品验收', result: 'FAIL', url: '', summary: '', env: 'default', sessionId: 'test', toolVersion: 'test', mocked: false, cases };
+}
+
+function acceptanceReport(): ReportData {
+  const data = report([testCase('独立验收', 'BLOCKED')]);
+  const acceptedCase = data.cases[0], event = acceptedCase.events[1];
+  event.group = 'inventory'; event.checkId = 'bound';
+  acceptedCase.acceptance = {
+    sha256: 'test', frozenAt: 1796035200000,
+    document: { schemaVersion: 1, scenarios: [{ id: 'inventory', goal: '库存验收', source: { kind: 'contract', text: '独立验收说明' }, preconditions: [], checks: [
+      { id: 'bound', expectation: '已绑定检查' }, { id: 'unrun', expectation: '未执行项保持未验证' },
+    ] }] },
+  };
+  acceptedCase.acceptanceCoverage = { result: 'UNVERIFIED', bound: 1, total: 2, scenarios: [{ id: 'inventory', goal: '库存验收', result: 'UNVERIFIED', checks: [
+    { id: 'bound', expectation: '已绑定检查', status: 'pass', eventIds: ['as1'] },
+    { id: 'unrun', expectation: '未执行项保持未验证', status: 'not_run', eventIds: [] },
+  ] }] };
+  return data;
+}
+describe('报告交互合同', () => {
+  it('默认聚焦验收清单，执行明细只在回放视图中出现', () => {
+    const dom = renderDom(report());
+    expect(dom.el('check-workspace').hidden).toBe(false);
+    expect(dom.el('replay-section').hidden).toBe(true);
+    expect(dom.el('steps-detail').open).toBe(false);
+    dom.el('flow-replay').click();
+    expect(dom.el('check-workspace').hidden).toBe(true);
+    expect(dom.el('replay-section').hidden).toBe(false);
+    expect(dom.el('steps').textContent).toContain('打开 库存');
+  });
+  it('验收行按表头顺序排列期望、实测和结果，顶部不暴露技术入口', () => {
+    const dom = renderDom(report());
+    const row = dom.el('checks').querySelector('.check')!;
+    expect(row.children.map(child => child.className)).toEqual(['check-head', 'check-cell expected', 'check-cell actual', 'check-result']);
+    expect(row.children[1].textContent).toContain('10');
+    expect(row.children[2].textContent).toContain('8');
+    expect(row.children[3].textContent).toContain('失败');
+    expect(row.children[1].classList.contains('expected')).toBe(true);
+    expect(row.children[2].classList.contains('actual')).toBe(true);
+    expect((row.children[2] as HTMLElement).dataset.state).toBe('fail');
+    expect(dom.document.querySelector('.technical-links')).toBe(null);
+  });
+  it('未选择验收行时展示明确引导，选中后才展示证据', () => {
+    const dom = renderDom(report());
+    expect(dom.el('evidence-tabs').hidden).toBe(true);
+    expect(dom.el('evidence-context').textContent).toContain('选择一项验收结果');
+    expect(dom.el('evidence-panel').textContent).toContain('没有选中的验收项');
+    const row = dom.el('checks').querySelector('.check')!;
+    row.click();
+    expect(row.classList.contains('selected')).toBe(true);
+    expect(dom.el('evidence-tabs').hidden).toBe(false);
+    expect(dom.el('evidence-panel').textContent).toContain('8');
+  });
+  it('默认环境不显示，非默认环境才展示标签', () => {
+    const defaultDom = renderDom(report());
+    expect(defaultDom.el('environment').hidden).toBe(true);
+    expect(defaultDom.el('environment').textContent).toBe('');
+    const preData = report();
+    preData.env = 'pre';
+    const preDom = renderDom(preData);
+    expect(preDom.el('environment').hidden).toBe(false);
+    expect(preDom.el('environment').textContent).toBe('环境 · pre');
+  });
+  it('切换用例会切换页面地址与证据，整份报告结果不被当前通过用例覆盖', () => {
+    const dom = renderDom(report([testCase('库存', 'FAIL'), testCase('查询')]));
+    dom.el('cases').querySelectorAll('.case-row')[1].click();
+    expect(dom.el('case-name').textContent).toBe('查询');
+    expect(dom.el('page-link').getAttribute('href')).toBe('https://example.test/查询');
+    expect(dom.el('execution').textContent).toContain('FAIL');
+    expect(dom.el('case-status').textContent).toContain('PASS');
+    expect(dom.el('evidence-panel').textContent).toContain('没有选中的验收项');
+    dom.el('checks').querySelector('.check')!.click();
+    expect(dom.el('evidence-panel').textContent).toContain('10');
+    expect(dom.el('evidence-panel').textContent).not.toContain('8');
+    expect(dom.payload.cases[0].events[1].actual).toBe(8);
+  });
+  it('单用例不占目录栏，无帧时回放禁用并解释', () => {
+    const data = report([testCase('单用例')]);
+    delete data.cases[0].flow;
+    data.cases[0].images = [];
+    const dom = renderDom(data);
+    expect(dom.el('directory').hidden).toBe(true);
+    expect(dom.el('flow-replay').disabled).toBe(true);
+    expect(dom.el('flow-replay').title).toContain('至少需要两帧');
+  });
+  it('页面不再重复展示预期来源和未核销免责声明', () => {
+    const passedData = report([testCase('通过', 'PASS')]);
+    passedData.result = 'PASS';
+    const passed = renderDom(passedData);
+    expect(passed.el('boundary').textContent).toBe('');
+    expect(passed.document.querySelector('#report-footer')).toBe(null);
+    expect(passed.document.querySelector('#scope-note')).toBe(null);
+
+    const incomplete = renderDom(acceptanceReport());
+    expect(incomplete.document.querySelector('#report-footer')).toBe(null);
+    expect(incomplete.document.querySelector('#scope-note')).toBe(null);
+    expect(incomplete.el('checks').textContent).toContain('未验证');
+  });
+  it('默认使用浅色主题，手动切换后进入深色', () => {
+    const dom = renderDom(report());
+    expect(dom.document.documentElement.dataset.theme).toBe('light');
+    expect(dom.el('theme').textContent).toBe('深色');
+    dom.el('theme').click();
+    expect(dom.document.documentElement.dataset.theme).toBe('dark');
+    expect(dom.el('theme').textContent).toBe('浅色');
+  });
+  it('预览只保留关闭图标，并支持按钮和蒙层关闭', () => {
+    const dom = renderDom(report());
+    dom.el('checks').querySelector('.check')!.click();
+    dom.el('evidence-image').click();
+    dom.el('evidence-panel').querySelector('.image-open')!.click();
+    const dialog = dom.el('dialog');
+    expect(dialog.open).toBe(true);
+    expect(dialog.querySelectorAll('button')).toHaveLength(1);
+    expect(dom.el('dialog-close').getAttribute('aria-label')).toBe('关闭');
+    expect(dom.el('dialog-close').querySelector('svg')).not.toBe(null);
+    dom.el('dialog-body').dispatch('click');
+    expect(dialog.open).toBe(true);
+    dom.el('dialog-close').click();
+    expect(dialog.open).toBe(false);
+    dom.el('evidence-panel').querySelector('.image-open')!.click();
+    dialog.dispatch('pointerdown', { target: dialog });
+    dialog.dispatch('click', { target: dialog });
+    expect(dialog.open).toBe(false);
+  });
+  it('验收行使用业务描述与可读结果，技术 selector 只留在证据区', () => {
+    const data = report([testCase('上传列表', 'PASS')]);
+    const event = data.cases[0].events[1];
+    event.kind = 'element';
+    event.expect = { locator: { css: '.next-upload-list-item' }, property: 'count', op: '==', value: 1 };
+    event.resolvedExpected = 1;
+    event.actual = { matches: 1 };
+    data.result = 'PASS';
+    const dom = renderDom(data);
+    const row = dom.el('checks').querySelector('.check')!;
+    expect(row.querySelector('.check-name')!.textContent).toContain('页面元素数量');
+    expect(row.querySelector('.check-name')!.textContent).toContain('打开 上传列表');
+    expect(row.querySelector('.check-name')!.textContent).not.toContain('.next-upload-list-item');
+    expect(row.textContent).toContain('找到 1 个元素');
+    expect(row.textContent).not.toContain('{"matches":1}');
+    row.click();
+    expect(dom.el('evidence-panel').textContent).toContain('.next-upload-list-item');
+  });
+  it('样式断言用业务语言展示期望和实测，不把 CSS 返回值糊到清单里', () => {
+    const data = report([testCase('任务行', 'PASS')]);
+    const event = data.cases[0].events[1];
+    event.kind = 'style';
+    event.expect = { locator: { css: 'td span.whitespace-pre-wrap' }, property: 'white-space', equals: 'pre-wrap' };
+    event.resolvedExpected = 'pre-wrap';
+    event.actual = { matches: 1, values: ['pre-wrap'] };
+    const dom = renderDom(data);
+    const row = dom.el('checks').querySelector('.check')!;
+    expect(row.textContent).toContain('文字保留换行');
+    expect(row.textContent).toContain('保留换行并自动换行');
+    expect(row.textContent).toContain('已保留换行并自动换行');
+    expect(row.textContent).not.toContain('pre-wrap');
+    expect(row.textContent).not.toContain('matches');
+    row.click();
+    expect(dom.el('evidence-panel').textContent).toContain('保留换行并自动换行');
+    expect(dom.el('evidence-panel').textContent).toContain('已保留换行并自动换行');
+  });
+  it('播放器放大后蒙层关闭会归还播放器并停止播放', () => {
+    const dom = renderDom(report());
+    dom.el('flow-replay').click();
+    expect(dom.el('replay-play').getAttribute('aria-label')).toBe('播放');
+    expect(dom.el('replay-play').querySelector('svg')).not.toBe(null);
+    expect(dom.el('replay-fullscreen').getAttribute('aria-label')).toBe('全屏');
+    expect(dom.el('replay-fullscreen').querySelector('svg')).not.toBe(null);
+    dom.el('replay-play').click();
+    expect(dom.el('replay-play').getAttribute('aria-label')).toBe('暂停');
+    dom.advanceTime(1000);
+    expect(dom.el('replay-time').textContent).toContain('0:01');
+    dom.el('replay-fullscreen').click();
+    expect(dom.el('dialog').open).toBe(true);
+    expect(dom.el('dialog-body').contains(dom.el('player'))).toBe(true);
+    expect(dom.el('replay-fullscreen').getAttribute('aria-label')).toBe('退出全屏');
+    dom.el('replay-fullscreen').click();
+    expect(dom.el('dialog').open).toBe(false);
+    expect(dom.el('player-home').contains(dom.el('player'))).toBe(true);
+    expect(dom.el('replay-fullscreen').getAttribute('aria-label')).toBe('全屏');
+    dom.el('replay-fullscreen').click();
+    dom.el('dialog-body').dispatch('click');
+    expect(dom.el('dialog').open).toBe(true);
+    dom.el('dialog').dispatch('pointerdown'); dom.el('dialog').dispatch('click');
+    expect(dom.el('dialog').open).toBe(false);
+    expect(dom.el('player-home').contains(dom.el('player'))).toBe(true);
+    expect(dom.el('replay-fullscreen').getAttribute('aria-label')).toBe('全屏');
+    expect(dom.pendingTimers()).toBe(0);
+  });
+  it('有验收说明时未执行项独立成行，不借用其他断言', () => {
+    const dom = renderDom(acceptanceReport());
+    expect(dom.el('check-workspace').hidden).toBe(false);
+    dom.el('checks').querySelectorAll('.check')[1].click();
+    expect(dom.el('evidence-context').textContent).toContain('未执行项保持未验证');
+    expect(dom.el('evidence-panel').textContent).toContain('未执行或未绑定');
+    expect(dom.el('evidence-context').textContent).not.toContain('已绑定检查');
+    dom.el('evidence-image').click();
+    expect(dom.el('evidence-panel').textContent).toContain('没有截图');
+  });
+  it('同一验收项绑定多条断言时，缺 resolvedExpected 也能渲染', () => {
+    const data = acceptanceReport(), testCase = data.cases[0];
+    const extra = structuredClone(testCase.events[1]);
+    extra.id = 'as2'; extra.checkId = 'bound'; extra.resolvedExpected = undefined; extra.expect = { contains: '存在' };
+    testCase.events.push(extra);
+    testCase.acceptanceCoverage!.scenarios[0].checks[0].eventIds.push('as2');
+    const dom = renderDom(data);
+    dom.el('checks').querySelectorAll('.check')[1].click();
+    expect(dom.el('evidence-context').textContent).toContain('未执行项保持未验证');
+    expect(dom.el('checks').textContent).toContain('已绑定检查');
+  });
+  it('汇总用例缺 URL 时不借用其他来源页面', () => {
+    const data = report([testCase('无地址')]);
+    delete data.cases[0].url;
+    data.url = '';
+    const dom = renderDom(data);
+    expect(dom.el('page-link').getAttribute('href')).toBe(null);
+    expect(dom.el('page-link').textContent).toContain('未记录');
+  });
+});

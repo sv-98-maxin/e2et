@@ -200,12 +200,18 @@ export function checkIr(input: unknown, opts: CheckOptions = {}): CheckResult {
           failures.push({ rule: 'fill-form-consistency', step: s.id, message: `fields["${name}"] 值声明与 trace 不一致（${JSON.stringify(field)} vs ${JSON.stringify(traceValueToIR(traceFields[name] as never))}）` });
         }
       }
-      const traceTargets = (traceArgs.field_targets ?? {}) as Record<string, unknown>;
-      const stepLocators = (stepArgs.field_locators ?? {}) as Record<string, unknown>;
-      for (const [name, raw] of Object.entries(traceTargets)) {
-        const expected = raw && typeof raw === 'object' ? targetToLocator({ target: raw as never }) : undefined;
-        if (!expected || !isDeepStrictEqual(stepLocators[name], expected)) {
-          failures.push({ rule: 'fill-form-consistency', step: s.id, message: `field_locators["${name}"] 与该 action 真实 field_targets 不一致（${JSON.stringify(stepLocators[name])} vs ${JSON.stringify(expected)}）` });
+      for (const [targetKey, locatorKey] of [['field_preflight_targets', 'field_preflight_locators'], ['field_targets', 'field_locators']]) {
+        const traceTargets = (traceArgs[targetKey] ?? {}) as Record<string, unknown>;
+        const stepLocators = (stepArgs[locatorKey] ?? {}) as Record<string, unknown>;
+        if (!isDeepStrictEqual(Object.keys(traceTargets).sort(), Object.keys(stepFields).sort())) {
+          failures.push({ rule: 'fill-form-consistency', step: s.id, message: `${targetKey} 未恰好覆盖 fields` });
+        }
+        for (const name of Object.keys(stepFields)) {
+          const raw = traceTargets[name];
+          const expected = raw && typeof raw === 'object' ? targetToLocator({ target: raw as never }) : undefined;
+          if (!expected || !isDeepStrictEqual(stepLocators[name], expected)) {
+            failures.push({ rule: 'fill-form-consistency', step: s.id, message: `${locatorKey}["${name}"] 与该 action 真实 ${targetKey} 不一致（${JSON.stringify(stepLocators[name])} vs ${JSON.stringify(expected)}）` });
+          }
         }
       }
       if (!isDeepStrictEqual(stepArgs.field_order, traceArgs.field_order)) {
@@ -484,7 +490,7 @@ export function checkIr(input: unknown, opts: CheckOptions = {}): CheckResult {
         }
       }
     }
-    // from_action 来源核对：引用的 step 必须对应 trace 里成功且产出 resolved_value 的五类输入动作
+    // from_action 来源核对：引用的 step 必须对应 trace 里成功且产出 resolved_value 的输入动作
     for (const s of ir.steps) {
       for (const fromStepId of collectFromActionRefs(s)) {
         const sourceStep = ir.steps.find((x) => x.id === fromStepId);
@@ -496,8 +502,8 @@ export function checkIr(input: unknown, opts: CheckOptions = {}): CheckResult {
           failures.push({ rule: 'value-consistency', step: s.id, message: `from_action "${fromStepId}" 引用后续 step（必须前序或当前已成功动作）` });
         }
         const action = trace.actions.find((a) => a.id === sourceStep.trace_ref);
-        if (!action || action.result?.ok !== true || action.resolved_value === undefined || !['open', 'type', 'fill', 'select', 'date'].includes(action.kind)) {
-          failures.push({ rule: 'value-consistency', step: s.id, message: `from_action "${fromStepId}" 对应 trace 动作不满足可引用条件（成功/有 resolved_value/五类输入动作）` });
+        if (!action || action.result?.ok !== true || action.resolved_value === undefined || !['open', 'type', 'fill', 'select'].includes(action.kind)) {
+          failures.push({ rule: 'value-consistency', step: s.id, message: `from_action "${fromStepId}" 对应 trace 动作不满足可引用条件（成功/有 resolved_value/输入动作）` });
         }
       }
     }
@@ -617,7 +623,7 @@ export function checkIr(input: unknown, opts: CheckOptions = {}): CheckResult {
         failures.push({ rule: 'selection-consistency', step: s.id, message: err });
       }
     }
-    // R1/LC4：fill_form 必需结构（fields/field_locators/field_order/scope）与各 action
+    // R1/LC4：fill_form 必需结构（fields/field_preflight_locators/field_locators/field_order）与各 action
     // locator/value/options/path/key/direction 已由 StepSchema 超级 refine（shared/step-input
     // 同源守卫）拒绝；此处不再重复维护第二套结构循环。有 trace 时逐字段核值声明/定位/
     // 顺序仍在下方 trace 证据道
@@ -644,10 +650,4 @@ export function checkIr(input: unknown, opts: CheckOptions = {}): CheckResult {
   }
 
   return { passed: failures.length === 0, failures, skipped };
-}
-
-/** CLI 入口：读 IR 文件 + 可选 trace，返回 CheckResult。 */
-export function checkIrFile(irFile: string, opts: Omit<CheckOptions, 'trace'> = {}): CheckResult {
-  const raw = JSON.parse(fs.readFileSync(irFile, 'utf8'));
-  return checkIr(raw, opts);
 }

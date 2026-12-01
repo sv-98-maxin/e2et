@@ -14,9 +14,11 @@ target 是位置参数。frame 内先 `page state --frame '<name|url_contains|se
 
 ## 输入与控件
 
-- fill 清空并一次写入；需要逐字符键盘事件用 type，需要 blur 校验用 press Tab。选择后核实际值，菜单打开不代表选择完成。
-- `fill/type` 共用原生输入路径，不支持没有原生输入子控件的 `contenteditable`。定位时已确认这类控件就跳过原生输入；若从 `NOT_INTERACTABLE` 才确认，也别换选择器或命令重试。任务或已有用例允许脚本输入时，仅用 `page execute` 完成该输入并注明来源，后续仍用正式断言；否则将依赖该输入的动作和断言标为 `BLOCKED`（如输入未完成，不去断言刷新回填），继续独立检查。
-- `fill-form targeted/required` 只写显式 field；required 不自动补业务必填。`all` 会清空其他可填字段，仅用于要求重置的任务。
+- `page fill <target> <value>` 清空并一次写入；必须逐个触发 keydown/input/keyup 时改用 `page fill <target> <value> --mode type`，需要 blur 校验继续用 press Tab。选择后核实际值，菜单打开不代表选择完成。
+- `page select <target> '<option...>'` 默认单选，只接受字面 option；`--add` 将后续操作接到已有选择上，即使只追加一项也仍用 `--add`。不得按 option 数量猜模式，动态值不支持 select。
+- `page fill` 的两种 mode 共用原生输入路径，不支持没有原生输入子控件的 `contenteditable`。定位时已确认这类控件就跳过原生输入；若从 `NOT_INTERACTABLE` 才确认，也别换选择器或命令重试。任务或已有用例允许脚本输入时，仅用 `page execute` 完成该输入并注明来源，后续仍用正式断言；否则将依赖该输入的动作和断言标为 `BLOCKED`（如输入未完成，不去断言刷新回填），继续独立检查。
+- `fill-form` 只写重复 `--field '名称=值'` 声明的字段，至少一个 field；按首个 `=` 拆分，空值合法，同名最后值覆盖。全部字段先预检，再按实际 DOM 顺序写入，未提供字段保持原值；有业务依赖时用明确分步动作。
+- 原生 date/time/month 输入使用 fill；日期模板继续支持。
 - 双击用 `--clicks 2`。hover 的浮层可能在 portal，按页面实际结构定位，不局限于触发元素子树。
 - 原生 alert/confirm/prompt 在触发动作上预登记 `--dialog accept|dismiss`，prompt 使用 `--prompt-text`。上传使用实际存在的文件。
 

@@ -79,7 +79,7 @@ export class SessionValues {
     if (fromActionId) {
       const av = this.completedActionValues.get(fromActionId);
       if (!av) {
-        return { ok: false, error: { code: 'BAD_REQUEST', message: '引用的动作不存在/未成功完成/无可引用输入值: ' + fromActionId, hint: '只有 open/type/fill/select/date 的成功动作可引用' } };
+        return { ok: false, error: { code: 'BAD_REQUEST', message: '引用的动作不存在/未成功完成/无可引用输入值: ' + fromActionId, hint: '只有 open/type/fill/select 的成功动作可引用' } };
       }
       return {
         ok: true,

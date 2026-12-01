@@ -1,5 +1,5 @@
 import { emitError, EXIT_USAGE, type Deps } from './context.js';
-import { parseArgs } from './args.js';
+import { parseArgs, parseBooleanFlag } from './args.js';
 import { commandDefinitions } from './commands.js';
 import { callDaemon, collectCommon, parsePageDataSourceFlags, parseEqualsScalar } from './daemon-call.js';
 
@@ -19,7 +19,6 @@ export async function handlePage(d: Deps, argv: string[]): Promise<number> {
     case 'execute': return await pageExecute(d, argv.slice(1));
     case 'click': return await pageClick(d, argv.slice(1));
     case 'fill': return await pageFill(d, argv.slice(1));
-    case 'type': return await pageType(d, argv.slice(1));
     case 'press': return await pagePress(d, argv.slice(1));
     case 'select': return await pageSelect(d, argv.slice(1));
     case 'upload': return await pageUpload(d, argv.slice(1));
@@ -29,10 +28,9 @@ export async function handlePage(d: Deps, argv: string[]): Promise<number> {
     case 'switch-tab': return await pageSwitchTab(d, argv.slice(1));
     case 'back': return await pageBack(d, argv.slice(1));
     case 'refresh': return await pageRefresh(d, argv.slice(1));
-    case 'choose': return await pageChoose(d, argv.slice(1));
     case 'category': return await pageCategory(d, argv.slice(1));
     case 'fill-form': return await pageFillForm(d, argv.slice(1));
-    default: return emitError(d, 'USAGE', 'page 未知子命令: ' + sub, 'open|state|read|inspect|console|execute|click|fill|type|press|select|upload|hover|scroll|screenshot|switch-tab|back|refresh|choose|category|fill-form', EXIT_USAGE);
+    default: return emitError(d, 'USAGE', 'page 未知子命令: ' + sub, 'open|state|read|inspect|console|execute|click|fill|press|select|upload|hover|scroll|screenshot|switch-tab|back|refresh|category|fill-form', EXIT_USAGE);
   }
 }
 
@@ -104,13 +102,7 @@ async function pageClick(d: Deps, argv: string[]): Promise<number> {
 async function pageFill(d: Deps, argv: string[]): Promise<number> {
   const { values, errors } = parseArgs(argv, getArgs('page', 'fill'));
   if (errors.length) return emitError(d, 'USAGE', errors.join('; '), undefined, EXIT_USAGE);
-  return callDaemon(d, values['-s'], 'page.fill', { target: values['target'], value: values['value'], intent: values['--intent'], ...collectCommon(values) });
-}
-
-async function pageType(d: Deps, argv: string[]): Promise<number> {
-  const { values, errors } = parseArgs(argv, getArgs('page', 'type'));
-  if (errors.length) return emitError(d, 'USAGE', errors.join('; '), undefined, EXIT_USAGE);
-  return callDaemon(d, values['-s'], 'page.type', { target: values['target'], value: values['value'], intent: values['--intent'], ...collectCommon(values) });
+  return callDaemon(d, values['-s'], values['--mode'] === 'type' ? 'page.type' : 'page.fill', { target: values['target'], value: values['value'], intent: values['--intent'], ...collectCommon(values) });
 }
 
 async function pagePress(d: Deps, argv: string[]): Promise<number> {
@@ -120,12 +112,29 @@ async function pagePress(d: Deps, argv: string[]): Promise<number> {
 }
 
 async function pageSelect(d: Deps, argv: string[]): Promise<number> {
-  const { values, errors } = parseArgs(argv, getArgs('page', 'select'));
+  const { values, positional, errors } = parseArgs(argv, getArgs('page', 'select'));
   if (errors.length) return emitError(d, 'USAGE', errors.join('; '), undefined, EXIT_USAGE);
-  if (values['option'] === undefined && values['--value-ref'] === undefined && values['--value-template'] === undefined) {
+  const add = parseBooleanFlag(values['--add'], '--add');
+  if (!add.ok) return emitError(d, 'USAGE', add.message, undefined, EXIT_USAGE);
+  const options = positional.slice(1);
+  if (add.value) {
+    if (options.length === 0) {
+      return emitError(d, 'USAGE', '--add 需要至少一个选项位置参数', undefined, EXIT_USAGE);
+    }
+    if (values['--value-ref'] !== undefined || values['--value-template'] !== undefined) {
+      return emitError(d, 'USAGE', '--add 不支持 --value-ref/--value-template', undefined, EXIT_USAGE);
+    }
+    const params: Record<string, unknown> = { target: values['target'], options, intent: values['--intent'], ...collectCommon(values) };
+    if (values['--filter-text'] !== undefined) params.filter_text = values['--filter-text'];
+    return callDaemon(d, values['-s'], 'page.choose', params);
+  }
+  if (options.length === 0 && values['--value-ref'] === undefined && values['--value-template'] === undefined) {
     return emitError(d, 'USAGE', 'select 需要 option、--value-ref 或 --value-template 之一', undefined, EXIT_USAGE);
   }
-  const params: Record<string, unknown> = { target: values['target'], option: values['option'], intent: values['--intent'], ...collectCommon(values) };
+  if (options.length > 1) {
+    return emitError(d, 'USAGE', '无 --add 时 select 最多接受一个选项；追加多项请传 --add', undefined, EXIT_USAGE);
+  }
+  const params: Record<string, unknown> = { target: values['target'], option: options[0], intent: values['--intent'], ...collectCommon(values) };
   if (values['--filter-text'] !== undefined) params.filter_text = values['--filter-text'];
   return callDaemon(d, values['-s'], 'page.select', params);
 }
@@ -181,16 +190,6 @@ async function pageRefresh(d: Deps, argv: string[]): Promise<number> {
   return callDaemon(d, values['-s'], 'page.refresh', { intent: values['--intent'], ...collectCommon(values) });
 }
 
-async function pageChoose(d: Deps, argv: string[]): Promise<number> {
-  const { values, positional, errors } = parseArgs(argv, getArgs('page', 'choose'));
-  if (errors.length) return emitError(d, 'USAGE', errors.join('; '), undefined, EXIT_USAGE);
-  const options = positional.slice(1);
-  if (options.length === 0) return emitError(d, 'USAGE', 'choose 需要至少一个选项位置参数', undefined, EXIT_USAGE);
-  const params: Record<string, unknown> = { target: values['target'], options, intent: values['--intent'], ...collectCommon(values) };
-  if (values['--filter-text'] !== undefined) params.filter_text = values['--filter-text'];
-  return callDaemon(d, values['-s'], 'page.choose', params);
-}
-
 async function pageCategory(d: Deps, argv: string[]): Promise<number> {
   const { values, positional, errors } = parseArgs(argv, getArgs('page', 'category'));
   if (errors.length) return emitError(d, 'USAGE', errors.join('; '), undefined, EXIT_USAGE);
@@ -202,9 +201,8 @@ async function pageCategory(d: Deps, argv: string[]): Promise<number> {
 async function pageFillForm(d: Deps, argv: string[]): Promise<number> {
   const { values, errors } = parseArgs(argv, getArgs('page', 'fill-form'));
   if (errors.length) return emitError(d, 'USAGE', errors.join('; '), undefined, EXIT_USAGE);
-  const params: Record<string, unknown> = { scope: values['--scope'] ?? 'required', intent: values['--intent'], ...collectCommon(values) };
+  const params: Record<string, unknown> = { intent: values['--intent'], ...collectCommon(values) };
   const fields: Record<string, string> = Object.create(null);
-  const skip: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const fieldArg = argv[i].startsWith('--field=') ? argv[i].slice(8)
       : argv[i] === '--field' ? (i + 1 < argv.length ? argv[i + 1] : '')
@@ -220,13 +218,8 @@ async function pageFillForm(d: Deps, argv: string[]): Promise<number> {
       i++;
       const eq = argv[i].indexOf('=');
       if (eq > 0) fields[argv[i].slice(0, eq)] = argv[i].slice(eq + 1);
-    } else if (argv[i].startsWith('--skip=')) {
-      skip.push(argv[i].slice(7));
-    } else if (argv[i] === '--skip' && i + 1 < argv.length) {
-      i++; skip.push(argv[i]);
     }
   }
   params.fields = fields;
-  params.skip = skip;
   return callDaemon(d, values['-s'], 'page.fill-form', params);
 }

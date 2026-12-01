@@ -7,7 +7,7 @@
 | assert | `data.pass === true`，false 仍可能退出 0 |
 | session stop | `data.result`，pass/fail/blocked/aborted |
 | report / merge | `data.conclusion` 和 `data.json` 文件顶层 result |
-| verify / land / case run | [回放报告](cases.md#回放结果) |
+| verify / verify --save / case run | [回放报告](cases.md#回放结果) |
 
 命令成功只表示调用完成；只有观察、截图或 capture 时标注「已观察，未验证」。断言失败或业务拒绝保留预期、实际与原生报告；不误报工具故障，不用汇总数或诊断文字改写终态。
 
@@ -39,7 +39,7 @@ req 和 JSON path 从真实动作/返回取得。assert request 的 body/query�
 
 ## 可选：冻结与逐项核销验收要求
 
-需要冻结要求并逐项关联检查时，在对应的 `session start`、`land`、`verify` 或 `case run` 传 `--acceptance '<file>'`；普通文本检查直接 assert。
+需要冻结要求并逐项关联检查时，在对应的 `session start`、`verify` 或 `case run` 传 `--acceptance '<file>'`；普通文本检查直接 assert。
 
 ```json
 {"schemaVersion":1,"scenarios":[{"id":"title","goal":"核对标题","source":{"kind":"user","text":"标题包含记录列表"},"preconditions":[],"checks":[{"id":"title.text","expectation":"标题包含记录列表"}]}]}

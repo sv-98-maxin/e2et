@@ -12,13 +12,13 @@
  *
  * arbitrary execute 的 UNMAPPED_ACTIONS 仍由 ir build 拒绝，judge 不放行。
  */
-import * as fs from 'node:fs';
 import { parseIRv2, type IRv2 } from './schema.js';
-import { checkIr } from './check.js';
+import { checkIr, type CheckResult } from './check.js';
 import { readTrace, parseTrace, type ParsedTrace } from './trace-reader.js';
 import { TRACE_SCHEMA_VERSION } from '../shared/versions.js';
 
 export interface JudgeResult {
+  checked: CheckResult;
   regressible: boolean;
   reasons: string[];
 }
@@ -56,7 +56,7 @@ function createsConsistencyReasons(ir: IRv2, trace: ParsedTrace | undefined): st
 export function judgeIr(input: unknown, opts: JudgeOptions = {}): JudgeResult {
   const parsed = parseIRv2(input);
   if (!parsed.ok) {
-    return { regressible: false, reasons: ['IR schema 校验失败: ' + parsed.error.issues.map((i) => i.message).join('; ')] };
+    return { checked: checkIr(input), regressible: false, reasons: ['IR schema 校验失败: ' + parsed.error.issues.map((i) => i.message).join('; ')] };
   }
   const ir = parsed.ir;
   const reasons: string[] = [];
@@ -66,7 +66,7 @@ export function judgeIr(input: unknown, opts: JudgeOptions = {}): JudgeResult {
       const events = readTrace(ir.provenance.session_id);
       if (events) trace = parseTrace(events);
     } catch (error) {
-      return { regressible: false, reasons: ['trace 校验失败: ' + (error as Error).message] };
+      reasons.push('trace 校验失败: ' + (error as Error).message);
     }
   }
   if (!trace) reasons.push('缺关联 trace');
@@ -95,10 +95,5 @@ export function judgeIr(input: unknown, opts: JudgeOptions = {}): JudgeResult {
   // 已声明 creates 的核对（调用方数据一致性，不要求不存在 creates 的测试补造）
   reasons.push(...createsConsistencyReasons(ir, trace));
 
-  return { regressible: reasons.length === 0, reasons };
-}
-
-/** CLI 入口：读 IR 文件。 */
-export function judgeIrFile(irFile: string): JudgeResult {
-  return judgeIr(JSON.parse(fs.readFileSync(irFile, 'utf-8')));
+  return { checked, regressible: reasons.length === 0, reasons };
 }

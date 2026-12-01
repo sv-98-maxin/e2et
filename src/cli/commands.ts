@@ -1,4 +1,5 @@
 /** CLI 命令目录元数据：commands 自发现与参数解析共用。 */
+import { ACTION_OUTPUT_KINDS } from '../shared/types.js';
 
 export interface ArgDef {
   name: string;
@@ -45,6 +46,13 @@ const COMMON_ACTION_ARGS: ArgDef[] = [
   { name: '--value-ref', kind: 'string', description: '值引用前序 capture 变量' },
   { name: '--group', kind: 'string', description: '步骤分组标签，报告按此折叠' },
 ];
+
+function actionArgs(kind: string): ArgDef[] {
+  return COMMON_ACTION_ARGS.filter((arg) =>
+    (!['--value-ref', '--value-template'].includes(arg.name) || ['type', 'fill', 'select'].includes(kind))
+    && (arg.name !== '--save-as' || ACTION_OUTPUT_KINDS.includes(kind))
+    && (arg.name !== '--frame' || !['back', 'refresh', 'switch_tab'].includes(kind)));
+}
 
 const COMMAND_TABLE: CommandDef[] = [
   {
@@ -148,29 +156,19 @@ const COMMAND_TABLE: CommandDef[] = [
       { name: 'target', kind: 'string', required: true, description: '目标写法：[N] 索引 / css=选择器 / testid=data-testid / role=角色[:名称] / label=标签文本 / text=文本 / 裸字符串=无障碍名' },
       { name: '--clicks', kind: 'enum', enum: ['1', '2'], description: '鼠标点击次数（缺省 1；2 产生 clickCount=1+2 的真实双击）' },
       { name: '--intent', kind: 'string', required: true, description: '本步骤意图（步骤名）' },
-      ...COMMON_ACTION_ARGS,
+      ...actionArgs('click'),
     ],
   },
   {
     name: 'page', subcommand: 'fill',
-    summary: '填充表单字段：定位 → focus → 清空 → 写值（不逐字符）',
+    summary: '填充表单字段：默认一次写值；--mode type 走逐字符输入',
     args: [
       { name: '-s', kind: 'string', required: true, description: '会话 id' },
       { name: 'target', kind: 'string', required: true, description: '目标写法：[N] 索引 / css=选择器 / testid=data-testid / role=角色[:名称] / label=标签文本 / text=文本 / 裸字符串=无障碍名' },
       { name: 'value', kind: 'string', required: true, description: '填入值' },
+      { name: '--mode', kind: 'enum', enum: ['type'], description: '输入方式（缺省 fill；type 保留逐字符事件）' },
       { name: '--intent', kind: 'string', required: true, description: '本步骤意图' },
-      ...COMMON_ACTION_ARGS,
-    ],
-  },
-  {
-    name: 'page', subcommand: 'type',
-    summary: '逐字符输入：定位 → focus → keydown/input/keyup 逐字符',
-    args: [
-      { name: '-s', kind: 'string', required: true, description: '会话 id' },
-      { name: 'target', kind: 'string', required: true, description: '目标写法：[N] 索引 / css=选择器 / testid=data-testid / role=角色[:名称] / label=标签文本 / text=文本 / 裸字符串=无障碍名' },
-      { name: 'value', kind: 'string', required: true, description: '输入文本' },
-      { name: '--intent', kind: 'string', required: true, description: '本步骤意图' },
-      ...COMMON_ACTION_ARGS,
+      ...actionArgs('fill'),
     ],
   },
   {
@@ -180,19 +178,20 @@ const COMMAND_TABLE: CommandDef[] = [
       { name: '-s', kind: 'string', required: true, description: '会话 id' },
       { name: 'key', kind: 'string', required: true, description: '键名（Enter|Tab|Escape|Backspace|ArrowDown|ArrowUp|ArrowLeft|ArrowRight|PageDown|PageUp|Home|End|Delete）' },
       { name: '--intent', kind: 'string', required: true, description: '本步骤意图' },
-      ...COMMON_ACTION_ARGS,
+      ...actionArgs('press'),
     ],
   },
   {
     name: 'page', subcommand: 'select',
-    summary: '下拉选择：定位 select/combobox → 选 option',
+    summary: '选择下拉/列表项：无 --add 时单选一个值；--add 时追加一个或多个值',
     args: [
       { name: '-s', kind: 'string', required: true, description: '会话 id' },
       { name: 'target', kind: 'string', required: true, description: '字段写法（label 或 target）' },
-      { name: 'option', kind: 'string', description: '选项文本（--value-ref/--value-template 提供时可省略；显式空串为合法空 label）' },
+      { name: 'option', kind: 'string', variadic: true, description: '选项文本（显式空串合法；无 --add 时最多一个，--add 时至少一个）' },
+      { name: '--add', kind: 'flag', description: '追加选择；保留已有选项并允许一项以上' },
       { name: '--filter-text', kind: 'string', description: '可搜索控件的过滤文本（替换旧值，空串有效）' },
       { name: '--intent', kind: 'string', required: true, description: '本步骤意图' },
-      ...COMMON_ACTION_ARGS,
+      ...actionArgs('select'),
     ],
   },
   {
@@ -203,7 +202,7 @@ const COMMAND_TABLE: CommandDef[] = [
       { name: 'target', kind: 'string', required: true, description: 'file input 目标写法' },
       { name: 'files', kind: 'string', variadic: true, description: '文件路径（可多个，CLI 端校验）' },
       { name: '--intent', kind: 'string', required: true, description: '本步骤意图' },
-      ...COMMON_ACTION_ARGS,
+      ...actionArgs('upload'),
     ],
   },
   {
@@ -213,7 +212,7 @@ const COMMAND_TABLE: CommandDef[] = [
       { name: '-s', kind: 'string', required: true, description: '会话 id' },
       { name: 'target', kind: 'string', required: true, description: '目标写法：[N] 索引 / css=选择器 / testid=data-testid / role=角色[:名称] / label=标签文本 / text=文本 / 裸字符串=无障碍名' },
       { name: '--intent', kind: 'string', required: true, description: '本步骤意图' },
-      ...COMMON_ACTION_ARGS,
+      ...actionArgs('hover'),
     ],
   },
   {
@@ -224,7 +223,7 @@ const COMMAND_TABLE: CommandDef[] = [
       { name: 'target', kind: 'string', description: '目标写法（省略则按 dir 滚整页）' },
       { name: '--direction', kind: 'enum', enum: ['up', 'down', 'left', 'right'], description: '滚动方向（整页或 target 容器按轴）' },
       { name: '--intent', kind: 'string', required: true, description: '本步骤意图' },
-      ...COMMON_ACTION_ARGS,
+      ...actionArgs('scroll'),
     ],
   },
   {
@@ -246,7 +245,7 @@ const COMMAND_TABLE: CommandDef[] = [
       { name: '--url-contains', kind: 'string', description: 'URL 关键字匹配存活 tab' },
       { name: '--intent', kind: 'string', required: true, description: '本步骤意图' },
       // switch-tab 不走 runAction：排除 --wait-timeout-ms（不广告、不默接受）
-      ...COMMON_ACTION_ARGS.filter((a) => a.name !== '--wait-timeout-ms'),
+      ...actionArgs('switch_tab').filter((a) => a.name !== '--wait-timeout-ms'),
     ],
   },
   {
@@ -255,7 +254,7 @@ const COMMAND_TABLE: CommandDef[] = [
     args: [
       { name: '-s', kind: 'string', required: true, description: '会话 id' },
       { name: '--intent', kind: 'string', required: true, description: '本步骤意图' },
-      ...COMMON_ACTION_ARGS,
+      ...actionArgs('back'),
     ],
   },
   {
@@ -264,19 +263,7 @@ const COMMAND_TABLE: CommandDef[] = [
     args: [
       { name: '-s', kind: 'string', required: true, description: '会话 id' },
       { name: '--intent', kind: 'string', required: true, description: '本步骤意图' },
-      ...COMMON_ACTION_ARGS,
-    ],
-  },
-  {
-    name: 'page', subcommand: 'choose',
-    summary: '多选 combobox/listbox：展开 → 选多个 option',
-    args: [
-      { name: '-s', kind: 'string', required: true, description: '会话 id' },
-      { name: 'target', kind: 'string', required: true, description: '字段写法' },
-      { name: 'options', kind: 'string', variadic: true, description: '选项文本（逐个空格分隔可多个，显式空串为合法空 label）' },
-      { name: '--filter-text', kind: 'string', description: '可搜索控件的过滤文本（替换旧值，空串有效）' },
-      { name: '--intent', kind: 'string', required: true, description: '本步骤意图' },
-      ...COMMON_ACTION_ARGS,
+      ...actionArgs('refresh'),
     ],
   },
   {
@@ -287,19 +274,17 @@ const COMMAND_TABLE: CommandDef[] = [
       { name: 'target', kind: 'string', required: true, description: '类目控件写法' },
       { name: 'path', kind: 'string', variadic: true, description: '类目路径逐级文本（逐个空格分隔可多个）' },
       { name: '--intent', kind: 'string', required: true, description: '本步骤意图' },
-      ...COMMON_ACTION_ARGS,
+      ...actionArgs('category'),
     ],
   },
   {
     name: 'page', subcommand: 'fill-form',
-    summary: '批量表单填充：按 scope 过滤必填 → 逐字段 fill',
+    summary: '批量表单填充：全部显式字段写前预检 → 按真实字段顺序 fill',
     args: [
       { name: '-s', kind: 'string', required: true, description: '会话 id' },
-      { name: '--scope', kind: 'enum', enum: ['required', 'all', 'targeted'], description: '填充范围（默认 required）' },
-      { name: '--field', kind: 'string', description: '指定字段 名称=值（可多个）' },
-      { name: '--skip', kind: 'string', description: '跳过字段名（可多个）' },
+      { name: '--field', kind: 'string', required: true, description: '显式字段 名称=值（可重复；空值合法，同名最后值覆盖）' },
       { name: '--intent', kind: 'string', required: true, description: '本步骤意图' },
-      ...COMMON_ACTION_ARGS,
+      ...actionArgs('fill_form'),
     ],
   },
   {
@@ -334,11 +319,6 @@ const COMMAND_TABLE: CommandDef[] = [
     ],
   },
   {
-    name: 'auth', subcommand: 'status',
-    summary: '探测现成端点并静态查看登录态，预判 auto 组合（不启动浏览器、不注入 cookie）',
-    args: [],
-  },
-  {
     name: 'doctor',
     summary: '只读探测现成端点与登录态前提（不启动浏览器、不创建 context）',
     args: [],
@@ -353,7 +333,7 @@ const COMMAND_TABLE: CommandDef[] = [
       { name: '--expect', kind: 'string', description: '断言响应体："<json-path> <op> <value>"，op: == != exists contains > <（与 --header 恰好一个）' },
       { name: '--header', kind: 'string', description: '断言响应头："<header-name> <op> <value>"（大小写不敏感；与 --expect 恰好一个）' },
       { name: '--value-ref', kind: 'string', description: '期望来源：会话变量名（与 literal/--value-from-action 互斥，恰好选一）' },
-      { name: '--value-from-action', kind: 'string', description: '期望来源：已完成输入动作 id（open/type/fill/select/date，与 literal/--value-ref 互斥）' },
+      { name: '--value-from-action', kind: 'string', description: '期望来源：已完成输入动作 id（open/type/fill/select，与 literal/--value-ref 互斥）' },
       { name: '--group', kind: 'string', description: '步骤分组标签，报告按此折叠' },
     ],
   },
@@ -366,48 +346,31 @@ const COMMAND_TABLE: CommandDef[] = [
       { name: '--body', kind: 'string', description: '断言请求体："<json-path> <op> <value>"（与 --query 恰好一个）' },
       { name: '--query', kind: 'string', description: '断言 URL query："<完整键名> <op> <value>"（不解析 JSON 路径；与 --body 恰好一个）' },
       { name: '--value-ref', kind: 'string', description: '期望来源：会话变量名（与 literal/--value-from-action 互斥，恰好选一）' },
-      { name: '--value-from-action', kind: 'string', description: '期望来源：已完成输入动作 id（open/type/fill/select/date，与 literal/--value-ref 互斥）' },
-      { name: '--group', kind: 'string', description: '步骤分组标签，报告按此折叠' },
-    ],
-  },
-  {
-    name: 'assert', subcommand: 'toast',
-    summary: '断言页面提示（toast/校验错误）包含 text',
-    args: [
-      { name: '-s', kind: 'string', required: true, description: '会话 id' },
-      { name: 'text', kind: 'string', required: true, description: '期望包含的文本' },
+      { name: '--value-from-action', kind: 'string', description: '期望来源：已完成输入动作 id（open/type/fill/select，与 literal/--value-ref 互斥）' },
       { name: '--group', kind: 'string', description: '步骤分组标签，报告按此折叠' },
     ],
   },
   {
     name: 'assert', subcommand: 'text',
-    summary: '断言页面可见文本包含期望值，可限定 --within 范围；值来源三选一：literal(contains) / --value-ref / --value-from-action',
+    summary: '断言页面可见文本或 toast 包含期望值；--scope toast 限定消息容器，默认页面可见文本；可限定 --within 范围；值来源三选一：literal(contains) / --value-ref / --value-from-action',
     args: [
       { name: '-s', kind: 'string', required: true, description: '会话 id' },
       { name: 'contains', kind: 'string', required: false, description: '期望包含的文本（literal）；与 --value-ref / --value-from-action 三选一' },
       { name: '--within', kind: 'string', description: '限定范围（target 写法）' },
       { name: '--frame', kind: 'string', description: '在指定 iframe 内断言（name/url_contains/selector）' },
+        { name: '--scope', kind: 'enum', enum: ['page', 'toast'], description: '断言范围：page（可见文本，默认）| toast（消息容器提示/校验错误）' },
       { name: '--value-ref', kind: 'string', description: '期望值来源：引用 save_as 变量名' },
       { name: '--value-from-action', kind: 'string', description: '期望值来源：引用前序动作 id' },
       { name: '--group', kind: 'string', description: '步骤分组标签，报告按此折叠' },
     ],
   },
   {
-    name: 'assert', subcommand: 'visible',
-    summary: '断言 target 可见',
+    name: 'assert', subcommand: 'visibility',
+    summary: '断言 target 可见；--expect hidden 保留隐藏或缺失语义',
     args: [
       { name: '-s', kind: 'string', required: true, description: '会话 id' },
       { name: 'target', kind: 'string', required: true, description: '目标写法：[N] 索引 / css=选择器 / testid=data-testid / role=角色[:名称] / label=标签文本 / text=文本 / 裸字符串=无障碍名' },
-      { name: '--frame', kind: 'string', description: '在指定 iframe 内断言（[N] 不支持）' },
-      { name: '--group', kind: 'string', description: '步骤分组标签，报告按此折叠' },
-    ],
-  },
-  {
-    name: 'assert', subcommand: 'absent',
-    summary: '断言 target 不可见',
-    args: [
-      { name: '-s', kind: 'string', required: true, description: '会话 id' },
-      { name: 'target', kind: 'string', required: true, description: '目标写法：[N] 索引 / css=选择器 / testid=data-testid / role=角色[:名称] / label=标签文本 / text=文本 / 裸字符串=无障碍名' },
+      { name: '--expect', kind: 'enum', enum: ['visible', 'hidden'], required: true, description: '可见性期望：visible|hidden' },
       { name: '--frame', kind: 'string', description: '在指定 iframe 内断言（[N] 不支持）' },
       { name: '--group', kind: 'string', description: '步骤分组标签，报告按此折叠' },
     ],
@@ -431,7 +394,7 @@ const COMMAND_TABLE: CommandDef[] = [
       { name: 'label', kind: 'string', required: true, description: '字段 label' },
       { name: 'value', kind: 'string', description: '期望值（严格相等；与 --value-ref/--value-from-action 互斥，恰好选一个；允许空串）' },
       { name: '--value-ref', kind: 'string', description: '期望来源：会话变量名（与 value/--value-from-action 互斥，恰好选一）' },
-      { name: '--value-from-action', kind: 'string', description: '期望来源：已完成输入动作 id（open/type/fill/select/date，与 value/--value-ref 互斥）' },
+      { name: '--value-from-action', kind: 'string', description: '期望来源：已完成输入动作 id（open/type/fill/select，与 value/--value-ref 互斥）' },
       { name: '--frame', kind: 'string', description: '在指定 iframe 内断言（name/url_contains/selector）' },
       { name: '--group', kind: 'string', description: '步骤分组标签，报告按此折叠' },
     ],
@@ -573,17 +536,10 @@ const COMMAND_TABLE: CommandDef[] = [
   },
   {
     name: 'ir', subcommand: 'check',
-    summary: '对 IR 跑 schema + refine 等校验（可选 --trace 跑动态道）',
+    summary: '核 IR 关联 trace 的完整证据与技术可执行性（--trace 显式覆盖关联会话）',
     args: [
       { name: 'ir-file', kind: 'string', required: true, description: 'IR JSON 文件路径' },
-      { name: '--trace', kind: 'string', description: '关联会话 id（跑请求引用/wait 一致性动态道）' },
-    ],
-  },
-  {
-    name: 'judge',
-    summary: '技术证据可执行性判据，返回 {regressible, reasons[]}',
-    args: [
-      { name: 'ir-file', kind: 'string', required: true, description: 'IR JSON 文件路径' },
+      { name: '--trace', kind: 'string', description: '显式覆盖关联会话 id；缺失或损坏时拒绝，不回退 provenance' },
     ],
   },
   {
@@ -604,37 +560,18 @@ const COMMAND_TABLE: CommandDef[] = [
     ],
   },
   {
-    name: 'render',
-    summary: 'IR v2 静态校验 → 当前编译器重生成 .test.ts；不读 trace、不执行回放',
-    args: [
-      { name: 'ir-file', kind: 'string', required: true, description: 'IR v2 JSON 文件路径' },
-      { name: '--output', kind: 'string', description: '输出目录（默认 ~/.e2et/workspace/render）' },
-    ],
-  },
-  {
     name: 'verify',
-    summary: 'ir check + judge + render + 本地 Playwright 跑编译产物（--skip-test 跳过最后一步）',
+    summary: 'IR 编译+验证：默认完整回放；--compile-only 仅编译不回放；--save 通过后原子落库',
     args: [
       { name: 'ir-file', kind: 'string', required: true, description: 'IR v2 JSON 文件路径' },
-      { name: '--output', kind: 'string', description: '私有运行目录父路径（必须在 workspace/verify 内）' },
+      { name: '--output', kind: 'string', description: '输出目录（verify 默认 workspace/verify；compile-only 默认 workspace/render）' },
       { name: '--auth', kind: 'enum', enum: ['auto', 'profile', 'imported'], description: '本次回放登录态（默认 auto：有效 state → imported，否则 profile → imported）' },
       { name: '--browser', kind: 'enum', enum: ['auto', 'existing', 'chrome', 'managed'], description: '本次回放浏览器（默认 auto）' },
       { name: '--auth-state', kind: 'string', description: '本次显式标准 storageState；不能与 profile/chrome 混用' },
-      { name: '--skip-test', kind: 'flag', description: '跳过 Playwright 执行，只跑 check+judge+render' },
+      { name: '--save', kind: 'flag', description: '验证通过后原子落库到个人用例库' },
+      { name: '--force', kind: 'flag', description: '配合 --save 覆盖已存在目标（默认拒绝）' },
       { name: '--acceptance', kind: 'string', description: '本次验收说明 JSON 文件，执行前校验并冻结' },
-    ],
-  },
-  {
-    name: 'land',
-    summary: '完整 trace 门禁 + Playwright 回放 → 原子落库到 ~/.e2et/library/<name>',
-    args: [
-      { name: 'ir-file', kind: 'string', required: true, description: 'IR v2 JSON 文件路径' },
-      { name: '--output', kind: 'string', description: '私有运行目录父路径（必须在 workspace/verify 内）' },
-      { name: '--auth', kind: 'enum', enum: ['auto', 'profile', 'imported'], description: '本次回放登录态（默认 auto：有效 state → imported，否则 profile → imported）' },
-      { name: '--browser', kind: 'enum', enum: ['auto', 'existing', 'chrome', 'managed'], description: '本次回放浏览器（默认 auto）' },
-      { name: '--auth-state', kind: 'string', description: '本次显式标准 storageState；不能与 profile/chrome 混用' },
-      { name: '--force', kind: 'flag', description: '目标文件已存在时覆盖（默认拒绝）' },
-      { name: '--acceptance', kind: 'string', description: '本次验收说明 JSON 文件，执行前校验并冻结' },
+      { name: '--compile-only', kind: 'flag', description: '仅编译 .test.ts 不执行回放（旧 render 命令）' },
     ],
   },
 ];

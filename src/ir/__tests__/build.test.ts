@@ -268,7 +268,8 @@ describe('ir build 正常提炼', () => {
 
   it('finding 11：fill_form 字段的生成值来源进入 IR', async () => {
     const events = happyPathTrace();
-    events.splice(events.length - 1, 0, { t: 'action', id: 'form', kind: 'fill_form', intent: '填表单', nav: 'n1', args: { scope: 'targeted', fields: { 商品名称: { raw: 'E2E商品_123', origin: 'generated', template: 'E2E商品_${ts}' } } } });
+    const targets = { 商品名称: { matches: 1, candidates: [{ by: 'role', role: 'textbox', name: '商品名称', matches: 1 }] } };
+    events.splice(events.length - 1, 0, { t: 'action', id: 'form', kind: 'fill_form', intent: '填表单', nav: 'n1', args: { fields: { 商品名称: { raw: 'E2E商品_123', origin: 'generated', template: 'E2E商品_${ts}' } }, field_targets: targets, field_preflight_targets: targets } });
     writeTrace(ctx, events);
     const result = await buildIr('s_test');
     expect(result.ok).toBe(true);

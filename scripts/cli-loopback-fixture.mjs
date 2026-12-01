@@ -9,6 +9,8 @@ let negative = false;
 // 叶菜；与 negative 独立，负模式只置 categoryNoop、negative 保持 false，同 IR/同 URL 回放必红
 let categoryNoop = false;
 const records = [];
+const convergenceHtml = fs.readFileSync(new URL('../test/fixtures/convergence/page.html', import.meta.url), 'utf8');
+const convergenceJs = fs.readFileSync(new URL('../test/fixtures/convergence/page.js', import.meta.url), 'utf8');
 
 function buildWaitPage(frame = false) {
   return `<!doctype html><html><head><meta charset="utf-8"><title>wait contract</title></head><body>
@@ -1242,6 +1244,16 @@ const server = http.createServer((req, res) => {
   } else if (urlPath === '/') {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     res.end(buildPage());
+  } else if (urlPath === '/contract-convergence') {
+    const mode = new URL(req.url, 'http://localhost').searchParams.get('mode') ?? 'native';
+    if (!['native', 'aria', 'native-readonly', 'aria-readonly', 'native-rename', 'aria-rename'].includes(mode)) {
+      res.writeHead(400); res.end('Unknown convergence mode'); return;
+    }
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(convergenceHtml.replace('__CONVERGENCE_MODE__', mode).replace('__CONVERGENCE_NEGATIVE__', String(negative)));
+  } else if (urlPath === '/contract-convergence/page.js') {
+    res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' });
+    res.end(convergenceJs);
   } else if (urlPath === '/contract-wait' || urlPath === '/contract-wait/frame') {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     res.end(buildWaitPage(urlPath.endsWith('/frame')));

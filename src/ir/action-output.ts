@@ -1,6 +1,6 @@
 /**
  * §8 输出合同：build/check 共用的保存值验证（唯一实现，不分别抄一套输出推断）。
- * 未 save_as 返回空数组；保存时核允许 kind、真实成功 saved_value、与输入五 kind 的
+ * 未 save_as 返回空数组；保存时核允许 kind、真实成功 saved_value、与输入 kind 的
  * value.raw 或明确 output_value 一致。choose/category 核实际 picks.name JSON；
  * fill_form 核实际 fields 的 raw map JSON；scroll 核实际 moved bool；导航输出核
  * 现有 URL 无损 guard。不从 exec 对象第一个属性猜值。
@@ -9,7 +9,7 @@ import type { ActionEvent } from './trace-reader.js';
 import { ACTION_OUTPUT_KINDS } from '../shared/types.js';
 import { redactUrlWithEvidence } from '../shared/url-safety.js';
 
-const VALUE_INPUT_KINDS = new Set(['open', 'type', 'fill', 'select', 'date']);
+const VALUE_INPUT_KINDS = new Set(['open', 'type', 'fill', 'select']);
 
 export function validateActionSavedValue(action: ActionEvent): string[] {
   if (!action.save_as) return [];

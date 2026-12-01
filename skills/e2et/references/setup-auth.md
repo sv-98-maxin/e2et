@@ -4,7 +4,7 @@
 
 ## 按本次身份启动
 
-| 身份 | Source：session start | 回放：land / verify / case run |
+| 身份 | Source：session start | 回放：verify / case run |
 |---|---|---|
 | 标准 storageState 文件 | `E2ET_AUTH_STATE='<state>' e2et session start --auth imported --browser managed` | `--auth imported --browser managed --auth-state '<state>'` |
 | 已准备的 CLI 身份 | `e2et session start --auth auto --browser auto` | `--auth auto --browser auto` |
@@ -23,7 +23,7 @@ Source 没有 `--auth-state` 参数。auto 会选择已有身份，不表示匿�
 
 Chrome 导入目前仅支持 macOS；多个 profile 时按返回列表指定 `--profile '<目录名>'`。返回 profile 身份不能当作通用 state；需导出域内 Cookie 时用 `auth export --out '<file>' --domain '<host>'`。交互登录可能使原 Chrome 在站点下线；到达 URL 不证明业务已登录，仍需页面或响应确认。
 
-启动或身份失败时用 `e2et doctor`、`e2et auth status` 看失败项与身份来源；它们只读探测，不启动浏览器、不注入 Cookie，也不证明站点登录成功。浏览器 blockers 按原提示处理。
+启动或身份失败时用 `e2et doctor` 看失败项与身份来源：成功读 `data.checks/data.auth`，ENV_UNAVAILABLE 失败信封读顶层 `checks/auth`。auth 包含 auto_selected、remediation、sources；只读探测不启动浏览器、不注入 Cookie，也不证明站点登录成功。浏览器 blockers 按原提示处理。
 
 sid 从启动返回取得；`session list` 查存活状态，`session stop -s '<sid>'` 返回 pass/fail/blocked/aborted。报告收尾见[结果与报告](acceptance.md)。
 

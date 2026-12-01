@@ -598,14 +598,16 @@ describe('操作命令集成（daemon + fake CDP）', () => {
     } finally { try { await done; } catch {} }
   }, 15000);
 
-  it('date 文本框 → fillNode 输入', async () => {
+  it('已移除 page.date 明确拒绝，不写页面', async () => {
     const cdp = new ActionCdp();
     const { socket, done } = await boot(cdp);
     try {
       const client = await DaemonClient.connect(socket);
       await client.request('page.state', {});
-      const res = await client.request('page.date', { target: '[1]', value: '2026-01-15', intent: '选日期', snapshot_change_count: 0 }) as any;
-      expect(res.action_id).toMatch(/^a\d+$/);
+      const before = cdp.calls.length;
+      await expect(client.request('page.date', { target: '[1]', value: '2026-01-15', intent: '选日期', snapshot_change_count: 0 }))
+        .rejects.toMatchObject({ code: 'UNKNOWN_METHOD' });
+      expect(cdp.calls.slice(before).some(call => call.method === 'Input.insertText' || call.method === 'Runtime.evaluate')).toBe(false);
       try { await client.request('stop', {}); } catch {}
       client.close();
     } finally { try { await done; } catch {} }
@@ -633,16 +635,39 @@ describe('操作命令集成（daemon + fake CDP）', () => {
     }
   }, 15000);
 
-  it('fill-form scope=targeted 显式字段 → 逐字段写前身份 + filled/output_value', async () => {
+  it('fill-form 显式字段 → 预检/写时身份 + filled/output_value', async () => {
     const cdp = new ActionCdp();
     const { socket, done } = await boot(cdp);
     try {
       const client = await DaemonClient.connect(socket);
-      const res = await client.request('page.fill-form', { scope: 'targeted', fields: { '商品名称': 'E2E名称' }, skip: [], intent: '填表单' }) as any;
+      const res = await client.request('page.fill-form', { fields: { '商品名称': 'E2E名称' }, intent: '填表单' }) as any;
       expect(res.action_id).toMatch(/^a\d+$/);
       expect(res.output_value).toBe(JSON.stringify({ '商品名称': 'E2E名称' }));
       expect(Array.isArray(res.filled)).toBe(true);
-      expect(res.filled[0]).toMatchObject({ name: '商品名称', value: 'E2E名称', target: { resolved_by: 'ax', role: 'textbox', name: '商品名称', matches: 1, candidates: [{ by: 'role', role: 'textbox', name: '商品名称', matches: 1 }] } });
+      expect(res.filled[0]).toMatchObject({
+        name: '商品名称',
+        value: 'E2E名称',
+        preflight_target: { resolved_by: 'ax', role: 'textbox', name: '商品名称', matches: 1, candidates: [{ by: 'role', role: 'textbox', name: '商品名称', matches: 1 }] },
+        target: { resolved_by: 'ax', role: 'textbox', name: '商品名称', matches: 1, candidates: [{ by: 'role', role: 'textbox', name: '商品名称', matches: 1 }] },
+      });
+      try { await client.request('stop', {}); } catch {}
+      client.close();
+    } finally { try { await done; } catch {} }
+  }, 15000);
+
+  it.each(['scope', 'skip'])('fill-form 构造旧 %s 输入 → BAD_REQUEST 且不写', async (legacy) => {
+    const cdp = new ActionCdp();
+    const { socket, done } = await boot(cdp);
+    try {
+      const client = await DaemonClient.connect(socket);
+      await client.request('page.state', {});
+      const before = cdp.calls.length;
+      await expect(client.request('page.fill-form', {
+        fields: { 商品名称: '不得写入' },
+        intent: '旧参数',
+        [legacy]: legacy === 'scope' ? 'targeted' : ['商品名称'],
+      })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+      expect(cdp.calls.slice(before).some(call => call.method === 'Input.insertText' || call.method === 'Runtime.callFunctionOn')).toBe(false);
       try { await client.request('stop', {}); } catch {}
       client.close();
     } finally { try { await done; } catch {} }

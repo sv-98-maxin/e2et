@@ -52,9 +52,9 @@ function multiSteps(): Step[] {
     step({
       id: 's3', action: 'fill_form', trace_ref: 'a3', intent: '填原型字段',
       args: {
-        scope: 'targeted',
         fields: JSON.parse('{"__proto__":{"literal":"原型字段值"}}'),
         field_locators: JSON.parse('{"__proto__":{"role":"textbox","name":"原型字段"}}'),
+        field_preflight_locators: JSON.parse('{"__proto__":{"role":"textbox","name":"原型字段"}}'),
         field_order: ['__proto__'],
       },
     }),

@@ -4,10 +4,10 @@
 import type { Step } from './types.js';
 
 const LOCATOR_REQUIRED_ACTIONS: ReadonlySet<string> = new Set([
-  'click', 'double_click', 'type', 'fill', 'select', 'choose', 'date', 'category', 'upload', 'hover',
+  'click', 'double_click', 'type', 'fill', 'select', 'choose', 'category', 'upload', 'hover',
 ]);
 
-const VALUE_REQUIRED_ACTIONS: ReadonlySet<string> = new Set(['open', 'type', 'fill', 'select', 'date']);
+const VALUE_REQUIRED_ACTIONS: ReadonlySet<string> = new Set(['open', 'type', 'fill', 'select']);
 
 const SCROLL_DIRECTIONS: ReadonlySet<string> = new Set(['up', 'down', 'left', 'right']);
 
@@ -21,13 +21,24 @@ function validateFillFormShape(args: Record<string, unknown>): string[] {
   const errors: string[] = [];
   const fields = args.fields;
   const fieldLocators = args.field_locators;
+  const fieldPreflightLocators = args.field_preflight_locators;
   const fieldOrder = args.field_order;
-  const scope = args.scope;
   if (!isPlainObject(fields) || Object.keys(fields).length === 0) {
     errors.push('fill_form 必须有非空对象 args.fields');
   }
   if (!isPlainObject(fieldLocators) || Object.keys(fieldLocators).length === 0) {
     errors.push('fill_form 必须有非空对象 args.field_locators');
+  }
+  if (!isPlainObject(fieldPreflightLocators) || Object.keys(fieldPreflightLocators).length === 0) {
+    errors.push('fill_form 必须有非空对象 args.field_preflight_locators；缺初始预检定位事实需要重录');
+  }
+  if (isPlainObject(fields) && isPlainObject(fieldPreflightLocators)) {
+    if (JSON.stringify(Object.keys(fields).sort()) !== JSON.stringify(Object.keys(fieldPreflightLocators).sort())) {
+      errors.push('fill_form fields 与 field_preflight_locators key 集合不一一对应');
+    }
+    for (const [locatorKey, locatorValue] of Object.entries(fieldPreflightLocators)) {
+      if (!isPlainObject(locatorValue)) errors.push(`fill_form field_preflight_locators["${locatorKey}"] 缺失或非 Locator 对象`);
+    }
   }
   if (isPlainObject(fields) && isPlainObject(fieldLocators)) {
     const fieldKeys = Object.keys(fields);
@@ -53,9 +64,6 @@ function validateFillFormShape(args: Record<string, unknown>): string[] {
       if (!isPlainObject(locatorValue)) errors.push(`fill_form field_locators["${locatorKey}"] 缺失或非 Locator 对象`);
     }
   }
-  if (scope !== 'required' && scope !== 'all' && scope !== 'targeted') {
-    errors.push(`fill_form args.scope 必须是 required/all/targeted（收到 ${JSON.stringify(scope)}）`);
-  }
   return errors;
 }
 
@@ -76,7 +84,7 @@ export function validateStepInputs(step: Step): string[] {
     errors.push(`${action} 必须有 locator`);
   }
 
-  // 五输入 kind Value 必需：literal 空串/0 合法，不回退 args 槽
+  // 输入 kind Value 必需：literal 空串/0 合法，不回退 args 槽
   if (VALUE_REQUIRED_ACTIONS.has(action) && step.value === undefined) {
     errors.push(`${action} 必须有 value 输入`);
   }

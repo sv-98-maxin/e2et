@@ -10,8 +10,9 @@ function getArgs(name: string, sub?: string) {
 
 export async function handleAssert(d: Deps, argv: string[]): Promise<number> {
   const sub = argv[0];
-  const valid = ['api', 'request', 'toast', 'text', 'visible', 'absent', 'table-row', 'field', 'url', 'data', 'style', 'element', 'console'];
+  const valid = ['api', 'request', 'text', 'visibility', 'table-row', 'field', 'url', 'data', 'style', 'element', 'console'];
   if (!sub || !valid.includes(sub)) {
+    if (sub === 'toast') return emitError(d, 'RETIRED', 'assert toast 已退役，请使用 assert text --scope toast', undefined, 2);
     return emitError(d, 'USAGE', `assert 未知子命令: ${sub ?? '空'}`, valid.join('|'), EXIT_USAGE);
   }
   const subNorm = sub.replace('-', '_');
@@ -41,6 +42,18 @@ export async function handleAssert(d: Deps, argv: string[]): Promise<number> {
   }
   if (values['text']) params.text = values['text'];
   if (sub !== 'text' && values['contains'] !== undefined) params.contains = values['contains'];
+  if (sub === 'text' && values['--scope'] === 'toast') {
+    params.text = values['contains'] ?? values['value'];
+    if (!params.text && !values['--value-ref'] && !values['--value-from-action']) {
+      return emitError(d, 'USAGE', '--scope toast 需要期望文本（contains 位置参数）', undefined, EXIT_USAGE);
+    }
+    if (values['--within']) return emitError(d, 'USAGE', '--scope toast 不支持 --within', undefined, EXIT_USAGE);
+    if (values['--value-ref']) params.text = undefined, delete params.contains, params.value_ref = values['--value-ref'];
+    if (values['--value-from-action']) params.text = undefined, delete params.contains, params.value_from_action = values['--value-from-action'];
+    if (values['--group'] !== undefined) params.group = values['--group'];
+    if (values['--check-id'] !== undefined) params.check_id = values['--check-id'];
+    return callDaemon(d, sid, 'assert.toast', params);
+  }
   if (values['--within']) params.within = values['--within'];
   if (values['target']) params.target = values['target'];
   if (values['--count'] !== undefined) {
@@ -89,7 +102,7 @@ export async function handleAssert(d: Deps, argv: string[]): Promise<number> {
   }
   if (values['--group'] !== undefined) params.group = values['--group'];
   if (values['--check-id'] !== undefined) params.check_id = values['--check-id'];
-  return callDaemon(d, sid, 'assert.' + subNorm, params);
+  return callDaemon(d, sid, sub === 'visibility' ? values['--expect'] === 'hidden' ? 'assert.absent' : 'assert.visible' : 'assert.' + subNorm, params);
 }
 
 export async function handleCapture(d: Deps, argv: string[]): Promise<number> {

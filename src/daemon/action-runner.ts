@@ -221,7 +221,7 @@ export class ActionRunner {
     const frameDesc = req.params?.frame !== undefined ? String(req.params.frame) : undefined;
     const saveAs = req.params?.save_as !== undefined ? String(req.params.save_as) : undefined;
     if (saveAs !== undefined && !ACTION_OUTPUT_KINDS.includes(kind)) {
-      return { ok: false, response: this.fail(req, 'BAD_REQUEST', `${kind} 无输出值，不支持 --save-as`, '有输出的动作: open/type/fill/select/date/choose/category/fill_form/scroll/back/refresh') };
+      return { ok: false, response: this.fail(req, 'BAD_REQUEST', `${kind} 无输出值，不支持 --save-as`, '有输出的动作: open/type/fill/select/choose/category/fill_form/scroll/back/refresh') };
     }
     const valueTemplate = req.params?.value_template !== undefined ? String(req.params.value_template) : undefined;
     if (valueTemplate !== undefined && !isValidTemplate(valueTemplate)) return { ok: false, response: this.fail(req, 'BAD_REQUEST', 'template 含不支持的占位符或缺生成占位符') };
@@ -308,7 +308,7 @@ export class ActionRunner {
 
   private valueSlotOf(kind: string): 'url' | 'option' | 'value' | undefined {
     return kind === 'open' ? 'url' : kind === 'select' ? 'option'
-      : (kind === 'type' || kind === 'fill' || kind === 'date') ? 'value' : undefined;
+      : (kind === 'type' || kind === 'fill') ? 'value' : undefined;
   }
 
   private resolveValueSlot(req: DaemonRequest, kind: string, args: Record<string, unknown>, valueRef: string | undefined, valueTemplate: string | undefined):
@@ -380,10 +380,12 @@ export class ActionRunner {
     const recordFilled: (field: FilledField) => void = (field) => {
       if (!args.fields || typeof args.fields !== 'object') {
         args.fields = Object.create(null);
+        args.field_preflight_targets = Object.create(null);
         args.field_targets = Object.create(null);
         args.field_order = [];
       }
       (args.fields as Record<string, { raw: string; origin: 'literal' }>)[field.name] = { raw: field.value, origin: 'literal' };
+      (args.field_preflight_targets as Record<string, ResolvedTargetInfo>)[field.name] = field.preflight_target;
       (args.field_targets as Record<string, ResolvedTargetInfo>)[field.name] = field.target;
       (args.field_order as string[]).push(field.name);
     };
@@ -429,10 +431,6 @@ export class ActionRunner {
       return this.valueContractFailure(req, nt, action, `exec 实际输入与公共渲染值不一致 (action ${action.id})`, '输入值在执行链被改写，拒绝发布');
     }
     let execOutputValue = typeof (execRes as Record<string, unknown>).output_value === 'string' ? ((execRes as Record<string, unknown>).output_value as string) : undefined;
-    if (kind === 'fill_form' && Array.isArray(execRes.filled)) {
-      args.scope = req.params?.scope ?? 'required';
-      args.skip = parseStringList(req.params?.skip);
-    }
     if (kind === 'scroll' && typeof (execRes as Record<string, unknown>).moved === 'boolean') {
       args.moved = (execRes as Record<string, unknown>).moved;
     }

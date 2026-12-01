@@ -29,6 +29,31 @@ export const reportClientCore = String.raw`
   const actionNames = { open: '打开页面', refresh: '刷新页面', click: '点击', fill: '填写', type: '输入', press: '按键', execute: '执行脚本', hover: '悬停', scroll: '滚动', select: '选择', upload: '上传', wait: '等待', screenshot: '截图' };
   const actionTitle = event => event.intent || actionNames[event.kind] || event.kind;
   const operatorLabels = { contains: '包含', equals: '等于', eq: '等于', ne: '不等于', gt: '大于', lt: '小于', '==': '等于', '!=': '不等于', '>': '大于', '<': '小于', '>=': '不小于', '<=': '不大于', exists: '存在', absent: '不存在', visible: '元素可见' };
+  const elementPropertyLabels = { count: '页面元素数量', text: '页面元素文本', 'image.complete': '图片加载状态', 'image.naturalWidth': '图片原始宽度', 'image.naturalHeight': '图片原始高度', overflowX: '横向溢出状态' };
+  const stylePropertyLabels = { 'white-space': '换行方式', display: '显示方式', color: '文字颜色', 'background-color': '背景颜色', 'font-size': '文字大小', 'font-weight': '文字粗细' };
+  const styleValueMeanings = {
+    'white-space': {
+      'pre-wrap': { title: '文字保留换行', expected: '保留换行并自动换行', actual: '已保留换行并自动换行' },
+      'pre-line': { title: '文字合并多余空格', expected: '保留换行并合并多余空格', actual: '已保留换行并合并多余空格' },
+      normal: { title: '文字按普通规则换行', expected: '按普通文本规则换行', actual: '已按普通文本规则换行' },
+      nowrap: { title: '文字不自动换行', expected: '不自动换行', actual: '未自动换行' },
+    },
+  };
+  function elementPropertyLabel(property) {
+    return elementPropertyLabels[property]
+      || (property && property.startsWith('rect.') ? '元素布局'
+        : property && property.startsWith('scroll') ? '元素滚动尺寸'
+          : property && property.startsWith('client') ? '元素可视尺寸'
+            : '页面元素属性');
+  }
+  function styleRawValue(event) {
+    const expect = record(event.expect);
+    return has(expect, 'equals') ? expect.equals : has(event, 'resolvedExpected') ? event.resolvedExpected : undefined;
+  }
+  function styleMeaning(event, value) {
+    const property = String(record(event.expect).property || '');
+    return typeof value === 'string' ? record(styleValueMeanings[property])[value] : undefined;
+  }
   function consoleCheck(event) { return record(record(event.expect).check); }
   function consoleExpectation(event) {
     const check = consoleCheck(event);
@@ -38,6 +63,7 @@ export const reportClientCore = String.raw`
   }
   function assertionCondition(event) {
     if (event.kind === 'console') return consoleExpectation(event).condition;
+    if (event.kind === 'style' && styleMeaning(event, styleRawValue(event))) return '符合';
     const expect = record(event.expect);
     const nested = record(expect[event.kind]);
     const condition = Object.keys(nested).length ? nested : expect;
@@ -48,6 +74,10 @@ export const reportClientCore = String.raw`
   }
   function assertionValue(event) {
     if (event.kind === 'console') return consoleExpectation(event).value;
+    if (event.kind === 'style') {
+      const raw = styleRawValue(event), meaning = styleMeaning(event, raw);
+      return meaning ? meaning.expected : raw;
+    }
     const expect = record(event.expect);
     if (has(expect, 'contains')) return expect.contains;
     if (has(expect, 'equals')) return expect.equals;
@@ -69,6 +99,16 @@ export const reportClientCore = String.raw`
     }
     if (event.kind === 'nav') return '页面地址' + assertionCondition(event) + (value === undefined ? '' : '「' + value + '」');
     if (event.kind === 'state') return '元素状态' + assertionCondition(event) + (value === undefined ? '' : '「' + value + '」');
+    if (event.kind === 'style') {
+      const meaning = styleMeaning(event, styleRawValue(event));
+      if (meaning) return meaning.title;
+      const property = String(record(event.expect).property || '');
+      return '页面样式' + (property ? '「' + (stylePropertyLabels[property] || property) + '」' : '') + assertionCondition(event) + (value === undefined ? '' : '「' + value + '」');
+    }
+    if (event.kind === 'element') {
+      const property = String(record(event.expect).property || '');
+      return elementPropertyLabel(property) + assertionCondition(event) + (value === undefined ? '' : '「' + value + '」');
+    }
     return assertionCondition(event) + (value === undefined ? '' : '「' + value + '」');
   }
   function actualSummary(event) {
@@ -94,6 +134,22 @@ export const reportClientCore = String.raw`
       for (const key of Object.keys(labels)) if (has(actual, key)) return labels[key][actual[key] ? 0 : 1];
       return undefined;
     }
+    if (event.kind === 'element') {
+      if (Number.isInteger(actual.matches)) return '找到 ' + actual.matches + ' 个元素';
+      const values = Array.isArray(actual.values) ? actual.values : [];
+      if (values.length) {
+        const value = typeof values[0] === 'string' ? values[0] : JSON.stringify(values[0]);
+        return value.length > 80 ? value.slice(0, 80) + '…' : value;
+      }
+      return event.actualStatus === 'missing' ? '未找到匹配元素' : '未采集实际值';
+    }
+    if (event.kind === 'style') {
+      const values = Array.isArray(actual.values) ? actual.values : [];
+      const meaning = styleMeaning(event, values[0]);
+      if (meaning) return meaning.actual;
+      if (values.length) return '实际值为「' + String(values[0]).slice(0, 80) + '」';
+      return Number.isInteger(actual.matches) ? '已读取样式' : '未采集实际样式';
+    }
     return ['string', 'number', 'boolean'].includes(typeof event.actual) ? String(event.actual) : undefined;
   }
   function targetOf(event) {
@@ -102,8 +158,10 @@ export const reportClientCore = String.raw`
   }
   function targetSummary(event) {
     if (event.kind === 'console') return 'console 日志';
-    const target = targetOf(event);
-    const selector = target.selector || target.css || target.label || target.text || target.name || String(record(event.expect).within || '').replace(/^css=/, '') || undefined;
+    const target = targetOf(event), locator = record(record(event.expect).locator);
+    const selector = target.selector || target.css || target.label || target.text || target.name
+      || locator.selector || locator.css || locator.label || locator.text || locator.name
+      || String(record(event.expect).within || '').replace(/^css=/, '') || undefined;
     const matches = Array.isArray(target.candidates) && target.candidates.length ? target.candidates[0].matches : undefined;
     const bits = [];
     if (selector) bits.push(selector);
@@ -131,7 +189,7 @@ export const reportClientCore = String.raw`
     };
   }
   const scopes = [];
-  let currentScope = 0, currentCase = 0, selectedCheck, lastFocus;
+  let currentCase = 0, selectedCheck, lastFocus;
 
   function boundEvents(caseIndex, scenario, check) {
     const coverage = data.cases[caseIndex].acceptanceCoverage;
@@ -166,7 +224,7 @@ export const reportClientCore = String.raw`
     });
     const covered = new Set(scopes.filter(scope => scope.caseIndex === caseIndex).flatMap(scope => scope.allEvents.map(event => event.id)));
     const rest = allEvents[caseIndex].filter(event => !covered.has(event.id) && isBusiness(event));
-    if (rest.length) scopes.push({ caseIndex, group: undefined, name: '其他步骤', allEvents: rest, events: rest });
+    if (rest.length) scopes.push({ caseIndex, group: undefined, name: groups.size ? '其他步骤' : caseName(testCase), allEvents: rest, events: rest });
     if (!scopes.some(scope => scope.caseIndex === caseIndex)) scopes.push({ caseIndex, group: undefined, name: caseName(testCase), allEvents: allEvents[caseIndex], events: timelineOf(allEvents[caseIndex]) });
   });
   function scopeState(scope) {
@@ -186,7 +244,8 @@ export const reportClientCore = String.raw`
     const passedCases = data.cases.filter(testCase => testCase.result === 'PASS').length;
     const failedCases = data.cases.filter(testCase => testCase.result === 'FAIL').length;
     const blockedCases = data.cases.filter(testCase => testCase.result === 'BLOCKED').length;
-    get('execution').replaceChildren(badge(data.result.toLowerCase(), '用例 ' + passedCases + '/' + data.cases.length + ' 通过'),
+    get('execution').replaceChildren(badge(data.result.toLowerCase(), '整份报告 ' + data.result),
+      node('span', 'small muted', '用例 ' + passedCases + '/' + data.cases.length + ' 通过'),
       node('span', 'small muted', failedCases ? failedCases + ' 个失败' : blockedCases ? blockedCases + ' 个阻断' : '全部通过'));
     const checks = data.cases.flatMap((testCase, caseIndex) => testCase.acceptance ? testCase.acceptance.document.scenarios.flatMap(scenario =>
       scenario.checks.map(check => planState(boundEvents(caseIndex, scenario, check)))) : []);
@@ -208,6 +267,7 @@ export const reportClientCore = String.raw`
     }
     const events = allEvents.flat(), assertions = events.filter(event => event.type === 'assert');
     get('counts').textContent = '业务动作 ' + events.filter(event => event.type === 'action').length + ' · 断言 ' + assertions.filter(event => status(event) === 'pass').length + '/' + assertions.length + ' 通过 · 截图 ' + events.filter(event => event.type === 'screenshot').length;
-    get('boundary').textContent = data.mocked ? 'Mock 已开启 · 不能作为真实后端落库依据' : data.result === 'FAIL' ? '报告未通过，失败步骤与断言保留在目录和检查结果中' : data.result === 'BLOCKED' ? '报告阻断 · 未执行或未绑定项保留在目录和检查结果中' : provided ? '绑定与执行结果可核对，描述是否充分由验收人判断' : '未提供独立验收说明，不能证明完整需求覆盖';
+    get('boundary').textContent = data.mocked ? 'Mock 已开启 · 不能作为真实后端落库依据' : data.result === 'FAIL' ? '报告未通过，失败步骤与断言保留在目录和检查结果中' : data.result === 'BLOCKED' ? '报告阻断 · 未执行或未绑定项保留在目录和检查结果中' : '';
+    get('report-time').textContent = data.cases.map(testCase => testCase.run && testCase.run.startedAt).filter(Number.isFinite).sort((left, right) => left - right).map(time)[0] || '时间未记录';
   }
 `;
