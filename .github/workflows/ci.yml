@@ -48,8 +48,6 @@ jobs:
         run: npm test -- --pool=forks --no-cache
       - name: Runtime logic tests
         run: npm run test:runtime
-      - name: Check runtime mirrors
-        run: bash scripts/sync-runtime-to-agents.sh --dry-run
       - name: Bundle and pack
         id: pack
         run: |

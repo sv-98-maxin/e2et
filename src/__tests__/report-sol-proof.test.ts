@@ -5,8 +5,8 @@ import * as path from 'node:path';
 import { appendTraceEvent, ensurePrivateDir, storeTraceBody } from '../daemon/trace.js';
 import { dispatch } from '../cli/router.js';
 import { renderReportHtml, type ReportData } from '../shared/report-render.js';
-import { buildReport, type StepOutcome } from '../../runtime_assets/runtime/report.js';
-import type { IRv2, Step } from '../../runtime_assets/runtime/types.js';
+import { buildReport, type StepOutcome } from '../../runtime/report.js';
+import type { IRv2, Step } from '../../runtime/types.js';
 import { renderDom, type ReportElement as FakeElement } from './helpers/report-dom.js';
 
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M8AAAMBAQDJ/pLvAAAAAElFTkSuQmCC';

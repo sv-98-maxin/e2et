@@ -1,6 +1,6 @@
 /**
  * 共源断言逻辑：AssertOp / jsonPath / compare。
- * 唯一维护源，src/shared 和 runtime_assets 由 sync 脚本镜像。
+ * CLI 与回放共用此源码。
  *
  * jsonPath 支持 $ 根前缀 / dot 遍历 / [N] 下标 / [key=val] 过滤段；
  * 裸 $ 返回 root；$. / $[ 开头剥首个 $；$abc 是普通字段名。

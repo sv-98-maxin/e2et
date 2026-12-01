@@ -78,7 +78,7 @@ function productionFiles(src) {
   const visit = (dir) => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const file = path.join(dir, entry.name);
-      if (entry.isDirectory()) {
+      if (entry.isDirectory() || (entry.isSymbolicLink() && fs.statSync(file).isDirectory())) {
         if (entry.name !== '__tests__') visit(file);
       } else if (entry.isFile() && entry.name.endsWith('.ts') && !entry.name.endsWith('.test.ts')) {
         files.add(file);
@@ -263,6 +263,23 @@ function selfTest() {
   const browserBaseline = runChecks(files, src, src);
   if (browserBaseline.cycles.some((cycle) => cycle.includes('browser/page.ts') && cycle.includes('browser/locator-query.ts'))) {
     throw new Error('self-test browser-baseline: expected browser-only cycle to be excluded');
+  }
+
+  const linkedRoot = path.join(src, 'linked-source');
+  const linkedSrc = path.join(linkedRoot, 'src');
+  const linkedShared = path.join(linkedRoot, 'runtime', 'shared');
+  fs.mkdirSync(path.join(linkedSrc, 'cli'), { recursive: true });
+  fs.mkdirSync(linkedShared, { recursive: true });
+  fs.writeFileSync(path.join(linkedSrc, 'cli', 'router.ts'), 'export const value = 1;\n');
+  fs.writeFileSync(path.join(linkedShared, 'shared.ts'), "import { value } from '../../src/cli/router.js';\nexport const result = value;\n");
+  fs.symlinkSync('../runtime/shared', path.join(linkedSrc, 'shared'), 'dir');
+  const linkedFiles = productionFiles(linkedSrc);
+  if (!linkedFiles.has(path.join(linkedSrc, 'shared', 'shared.ts'))) {
+    throw new Error('self-test linked-shared: expected shared source to be checked');
+  }
+  const linkedChecks = runChecks(linkedFiles, linkedSrc, linkedSrc);
+  if (!linkedChecks.violations.some(violation => violation.includes('shared/shared.ts -> cli:cli/router.ts'))) {
+    throw new Error('self-test linked-shared-reverse: expected violation');
   }
 
   fs.rmSync(src, { recursive: true, force: true });

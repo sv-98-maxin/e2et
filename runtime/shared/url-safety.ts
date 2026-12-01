@@ -1,6 +1,6 @@
 /**
  * 共源 URL/文本来源安全规则：redactText / redactUrl / redactUrlWithEvidence。
- * 唯一维护源，src/shared 与 runtime_assets 由 sync 脚本镜像；trace.ts 仅转发/调用。
+ * CLI 与回放共用此源码；trace.ts 仅转发/调用。
  * 不扩词表、不新造第二套 URL 算法；判定依据是实际替换事实，不是敏感词扫描。
  */
 

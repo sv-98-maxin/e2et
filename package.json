@@ -36,7 +36,10 @@
   "files": [
     "dist",
     "skills/e2et",
-    "runtime_assets/runtime",
+    "runtime/*.ts",
+    "runtime/*.json",
+    "runtime/shared/*.ts",
+    "runtime/native-dom-source.LICENSE",
     "README.zh-CN.md",
     "CHANGELOG.md",
     "THIRD_PARTY_NOTICES.md",

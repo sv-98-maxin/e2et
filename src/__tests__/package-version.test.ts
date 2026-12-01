@@ -80,8 +80,13 @@ describe('packageRoot / packageAsset', () => {
 
   // 正式 runtime 资产必须从包根定位，不随 tsc / bundle 产物层级漂移。
   it('包内资源路径指向真实存在的文件', () => {
-    expect(fs.existsSync(packageAsset('runtime_assets', 'runtime', 'runner.ts'))).toBe(true);
-    expect(fs.existsSync(packageAsset('runtime_assets', 'runtime', 'playwright.config.ts'))).toBe(true);
+    expect(fs.existsSync(packageAsset('runtime', 'runner.ts'))).toBe(true);
+    expect(fs.existsSync(packageAsset('runtime', 'playwright.config.ts'))).toBe(true);
     expect(packageAsset('dist', 'cli.js').endsWith(path.join('dist', 'cli.js'))).toBe(true);
+  });
+
+  it('CLI 和回放共用同一份 shared 源码', () => {
+    const root = packageRoot()!;
+    expect(fs.realpathSync(path.join(root, 'src', 'shared'))).toBe(fs.realpathSync(path.join(root, 'runtime', 'shared')));
   });
 });

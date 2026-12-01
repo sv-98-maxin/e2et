@@ -654,7 +654,7 @@ describe('CLI 依赖与 compile-only 原子写', () => {
     const fixtureCli = path.join(home, 'fixture-cli');
     fs.mkdirSync(fixtureCli);
     fs.writeFileSync(path.join(fixtureCli, 'package.json'), JSON.stringify({ name: 'e2et', version: '0.1.0-beta', type: 'module' }));
-    fs.cpSync(path.join(cliRoot, 'runtime_assets'), path.join(fixtureCli, 'runtime_assets'), { recursive: true });
+    fs.cpSync(path.join(cliRoot, 'runtime'), path.join(fixtureCli, 'runtime'), { recursive: true });
     for (const name of ['@playwright/test', 'playwright', 'playwright-core', 'ws']) {
       const dir = path.join(fixtureCli, 'node_modules', name); fs.mkdirSync(dir, { recursive: true });
       fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name, version: name === 'ws' ? '8.21.3' : '1.64.1', type: 'module', exports: { './package.json': './package.json', './cli': './cli.js' } }));
@@ -681,6 +681,9 @@ describe('CLI 依赖与 compile-only 原子写', () => {
     const evidence = JSON.parse(fs.readFileSync(probe, 'utf8'));
     expect(evidence.argv.slice(1, 4)).toEqual([fs.realpathSync(cli), 'test', '--config']);
     expect(evidence.content).toContain('metadata: {"e2et_version":"0.1.0-beta","playwright_version":"1.64.1","e2et_run":{"id":');
+    const runtimeDir = path.join(path.dirname(evidence.config), 'runtime');
+    expect(fs.readFileSync(path.join(runtimeDir, 'runner.ts')).equals(fs.readFileSync(path.join(fixtureCli, 'runtime', 'runner.ts')))).toBe(true);
+    expect(fs.existsSync(path.join(runtimeDir, '__tests__'))).toBe(false);
     expect(fs.existsSync(evidence.config)).toBe(false);
   });
   it('compile-only 用同目录临时文件替换；rename 失败旧文件不变', async () => {

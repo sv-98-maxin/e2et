@@ -1,6 +1,6 @@
 /**
  * 共源模板逻辑：校验与渲染。
- * 唯一维护源，src/shared 和 runtime_assets 由 sync 脚本镜像。
+ * CLI 与回放共用此源码。
  *
  * 单次 render 所有 random/rand6 共同一个六位数字、ts/date 同一时间快照。
  * 不同 step 不缓存复用（调用方每次调用 renderTemplate 即是独立快照）。

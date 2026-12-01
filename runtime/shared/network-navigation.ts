@@ -1,7 +1,7 @@
 /**
  * 共源导航状态与分号规则（R2/R3 唯一方案）。
  * 唯一维护源：runtime/shared/network-navigation.ts；
- * src/shared 与 runtime_assets 镜像由 scripts/sync-runtime-to-agents.sh 生成。
+ * CLI 与回放共用此源码。
  * Source network-trace 与 runtime request-tracker 都导入本模块，各自不允许再维护分号规则。
  *
  * 分号/消费时点（F1）：

@@ -168,7 +168,10 @@ export async function verifyCase(
       return failRun(environmentError('ENV_UNAVAILABLE', 'CLI 安装依赖无法解析 ws，回放 runtime 需要 ws', '重新安装 e2et 后重试'));
     }
     fs.symlinkSync(path.dirname(cliWs), path.join(dependencies, 'ws'), 'dir');
-    fs.cpSync(path.join(cliPackageRoot, 'runtime_assets', 'runtime'), path.join(runDir, 'runtime'), { recursive: true });
+    fs.cpSync(path.join(cliPackageRoot, 'runtime'), path.join(runDir, 'runtime'), {
+      recursive: true,
+      filter: source => path.basename(source) !== '__tests__',
+    });
     run.runtimeSha256 = hashRuntime(path.join(runDir, 'runtime'));
     const cliFile = path.join(cliPackageRoot, 'dist', 'cli.js');
     if (fs.existsSync(cliFile)) run.cliSha256 = createHash('sha256').update(fs.readFileSync(cliFile)).digest('hex');
