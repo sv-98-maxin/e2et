@@ -12,6 +12,7 @@ import { loadAuthState, resolveChromiumExecutable, LINUX_SYSTEM_CHROMIUM } from 
 import { requestContext, releaseRequestInputs, type RequestContext } from '../request-context.js';
 import { FrameSessionRegistry } from '../browser/frame-sessions.js';
 import { ActionRunner } from '../daemon/action-runner.js';
+import { FlowRecorder } from '../daemon/flow-recorder.js';
 import { PageContext } from '../daemon/page-context.js';
 import { NetworkTrace } from '../daemon/network-trace.js';
 import { SessionValues } from '../daemon/session-values.js';
@@ -104,7 +105,7 @@ describe('请求级 CDP transport 收口（真实 WebSocket，有限协议时序
     page.initRegistry();
     page.registerSource(wire.cdp, { captureMode: 'existing_late' });
     page.setActivePageWs('tab');
-    const runner = new ActionRunner({ sessionId: sid, page, networkTrace: () => nt, observers: () => null, values: new SessionValues(), lifecycleSnapshot: snapshot });
+    const runner = new ActionRunner({ sessionId: sid, page, networkTrace: () => nt, observers: () => null, values: new SessionValues(), flow: new FlowRecorder(sid, process.env, () => page.activeCdp(), () => snapshot().stopped), lifecycleSnapshot: snapshot });
     runner.installDialogHandler(wire.cdp);
     const reason = Object.assign(new Error('original cancellation'), { code: 'REQUEST_CANCELLED' });
     const dispose = vi.fn(() => wire.cdp.send('Runtime.releaseObject', { objectId: 'input-leaf' }).then(() => {}));
@@ -182,7 +183,7 @@ describe('请求级 CDP transport 收口（真实 WebSocket，有限协议时序
     page.initRegistry();
     page.registerSource(wire.cdp, { captureMode: 'existing_late' });
     page.setActivePageWs('tab');
-    const runner = new ActionRunner({ sessionId: sid, page, networkTrace: () => nt, observers: () => null, values: new SessionValues(), lifecycleSnapshot: snapshot });
+    const runner = new ActionRunner({ sessionId: sid, page, networkTrace: () => nt, observers: () => null, values: new SessionValues(), flow: new FlowRecorder(sid, process.env, () => page.activeCdp(), () => snapshot().stopped), lifecycleSnapshot: snapshot });
     runner.installDialogHandler(wire.cdp);
     const reason = Object.assign(new Error('original cancellation'), { code: 'REQUEST_CANCELLED' });
     const dispose = vi.fn(() => wire.cdp.send('Runtime.releaseObject', { objectId: 'input-leaf' }).then(() => {}));

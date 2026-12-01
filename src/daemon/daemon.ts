@@ -324,7 +324,7 @@ function assembleOwners(
   holders.observers = observers;
   const values = new SessionValues();
   const runner = new ActionRunner({
-    sessionId, page, observers: lazyObservers, networkTrace: lazyTrace, values,
+    sessionId, page, observers: lazyObservers, networkTrace: lazyTrace, values, flow,
     lifecycleSnapshot: lifecyclePorts.snapshot,
   });
   const evidence = new EvidenceCommands({

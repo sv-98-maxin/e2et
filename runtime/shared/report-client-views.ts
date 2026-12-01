@@ -126,26 +126,79 @@ export const reportClientViews = String.raw`
     const url = has(testCase, 'url') ? testCase.url : data.url, link = get('page-link');
     link.textContent = url || '被测页面地址未记录'; link.removeAttribute('href');
     if (url) { link.setAttribute('href', url); link.title = '打开被测页面（新窗口）'; }
-    get('replay-case-name').textContent = caseName(testCase) + ' · 按实际截图帧回放，不是视频文件';
+    get('replay-case-name').textContent = caseName(testCase);
     const root = get('context'); root.replaceChildren();
-    const details = node('details', 'scope-details'); details.append(node('summary', '', '验收场景与执行边界'));
-    scopes.filter(item => item.caseIndex === scope.caseIndex).forEach(item => {
-      const description = node('p', 'scope-description', item.name);
-      if (item.scenario) description.append(node('span', 'small muted', '预期来源：' + sourceLabels[item.scenario.source.kind] + (item.scenario.source.text ? ' · ' + item.scenario.source.text : '') + (item.scenario.source.ref ? ' · ' + item.scenario.source.ref : '')));
-      details.append(description);
+    const allCaseScopes = scopes.filter(item => item.caseIndex === scope.caseIndex);
+    const acceptanceScopes = allCaseScopes.filter(item => item.scenario);
+    const caseScopes = acceptanceScopes.length ? acceptanceScopes : allCaseScopes;
+    const details = node('details', 'scope-details'), detailsSummary = node('summary');
+    detailsSummary.append(node('span', '', '验收场景与执行边界'), node('span', 'scope-summary-count', caseScopes.length + ' 个场景'));
+    details.append(detailsSummary);
+    const detailsBody = node('div', 'scope-body'), scenarios = node('section', 'scope-list');
+    const scenarioHead = node('div', 'scope-list-head');
+    scenarioHead.append(node('h3', '', '验收场景'), node('span', 'small muted', caseScopes.length + ' 项'));
+    scenarios.append(scenarioHead);
+    if (acceptanceScopes.length) {
+      const sourceDetails = node('details', 'scope-sources'), sourceSummary = node('summary');
+      sourceSummary.append(node('span', '', '预期依据'), node('span', 'small muted', acceptanceScopes.length + ' 项来源'));
+      sourceDetails.append(sourceSummary);
+      acceptanceScopes.forEach(item => {
+        const source = item.scenario.source, entry = node('p', 'scope-source');
+        entry.append(node('strong', '', item.name), node('span', '', sourceLabels[source.kind] + (source.text ? ' · ' + source.text : '') + (source.ref ? ' · ' + source.ref : '')));
+        sourceDetails.append(entry);
+      });
+      scenarios.append(sourceDetails);
+    }
+    const scenarioGrid = node('div', 'scope-grid');
+    caseScopes.forEach((item, index) => {
+      const state = scopeState(item), card = node('div', 'scope-card'), content = node('div', 'scope-card-content');
+      card.dataset.state = state;
+      const checks = item.scenario ? item.scenario.checks : item.allEvents.filter(event => event.type === 'assert');
+      const passed = checks.filter(check => item.scenario ? planState(boundEvents(item.caseIndex, item.scenario, check)) === 'pass' : status(check) === 'pass').length;
+      content.append(node('strong', 'scope-title', item.name), node('span', 'scope-meta', checks.length ? passed + '/' + checks.length + (item.scenario ? ' 项验收通过' : ' 项断言通过') : '无断言'));
+      card.append(node('span', 'scope-number', String(index + 1).padStart(2, '0')), content, badge(state, states[state]));
+      scenarioGrid.append(card);
     });
-    root.append(details);
+    scenarios.append(scenarioGrid); detailsBody.append(scenarios);
     const coverage = testCase.coverage || data.coverage;
     if (coverage && (coverage.plan || coverage.missing.length || coverage.unplanned.length)) {
       const boundary = node('section', 'coverage-boundary');
       boundary.append(node('h3', '', '验证范围与边界' + (coverage.missing.length ? ' · 覆盖计划缺失 ' + coverage.missing.length + ' 项' : '')));
-      const list = node('dl', 'facts');
-      fact(list, '计划范围', coverage.plan, coverage.plan !== null, '未提供覆盖计划');
-      fact(list, '已执行', coverage.executed, true);
-      fact(list, '缺失', coverage.missing, true);
-      fact(list, '计划外', coverage.unplanned, true);
-      boundary.append(list); details.append(boundary);
+      const plan = coverage.plan || [], executed = coverage.executed || [], missing = coverage.missing || [], unplanned = coverage.unplanned || [];
+      const metrics = node('div', 'coverage-metrics');
+      [
+        ['计划范围', coverage.plan === null ? '未提供' : plan.length, ''],
+        ['已执行', executed.length, 'pass'],
+        ['缺失', missing.length, missing.length ? 'warn' : ''],
+        ['计划外', unplanned.length, unplanned.length ? 'warn' : ''],
+      ].forEach(([label, value, state]) => {
+        const metric = node('div', 'coverage-metric' + (state ? ' ' + state : ''));
+        metric.append(node('span', '', String(label)), node('strong', '', String(value)));
+        metrics.append(metric);
+      });
+      boundary.append(metrics);
+      if (missing.length) {
+        const missingBox = node('div', 'coverage-missing');
+        missingBox.append(node('strong', '', '未覆盖项'), node('p', '', missing.join('；')));
+        boundary.append(missingBox);
+      }
+      const coverageDetails = node('details', 'coverage-details');
+      coverageDetails.append(node('summary', '', '查看完整范围'));
+      [
+        ['计划范围', coverage.plan, '未提供覆盖计划'],
+        ['已执行', executed, '无已执行项'],
+        ['缺失', missing, '无缺失'],
+        ['计划外', unplanned, '无计划外项'],
+      ].forEach(([label, values, empty]) => {
+        const group = node('div', 'coverage-group');
+        group.append(node('strong', '', String(label)));
+        const list = node('ul');
+        (values && values.length ? values : [empty]).forEach(value => list.append(node('li', '', String(value))));
+        group.append(list); coverageDetails.append(group);
+      });
+      boundary.append(coverageDetails); detailsBody.append(boundary);
     }
+    details.append(detailsBody); root.append(details);
     if (testCase.backendInfo) {
       const info = testCase.backendInfo, details = node('details', 'tech-evidence backend-diagnostics');
       details.append(node('summary', '', '后端失败诊断'));
@@ -370,7 +423,6 @@ export const reportClientViews = String.raw`
     const event = entry.event, plan = entry.plan, state = entryState(entry), scope = entry.scope;
     const title = plan ? plan.expectation : event ? assertionTitle(event) : scope.name;
     get('evidence-context').replaceChildren(badge(state), node('h3', '', title), node('p', 'small muted', checkContext(scope, event, plan)));
-    get('evidence-index').textContent = caseEntries(scope.caseIndex).indexOf(entry) + 1 + ' / ' + caseEntries(scope.caseIndex).length;
     ['compare', 'image', 'raw'].forEach(name => { get(name === 'image' ? 'evidence-image' : 'evidence-tab-' + name).setAttribute('aria-selected', String(name === tab)); });
     get('evidence-panel').setAttribute('aria-labelledby', tab === 'image' ? 'evidence-image' : 'evidence-tab-' + tab);
     const root = get('evidence-panel'); root.replaceChildren();
@@ -409,7 +461,6 @@ export const reportClientViews = String.raw`
     selectedEvidence = undefined;
     get('evidence-tabs').hidden = true;
     get('evidence-context').replaceChildren(node('h3', '', '选择一项验收结果'), node('p', 'small muted', '点击左侧验收清单中的任意一项，查看期望、实测和截图证据。'));
-    get('evidence-index').textContent = '';
     get('evidence-panel').replaceChildren(node('p', 'empty', '当前没有选中的验收项。'));
   }
 `;

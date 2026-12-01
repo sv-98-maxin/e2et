@@ -3,8 +3,10 @@ import * as path from 'node:path';
 import { ensurePrivateDir } from './trace.js';
 import { e2etRoot } from './session-meta.js';
 import type { CdpSession } from '../browser/daemon-client.js';
+import { screenshot } from '../browser/interactions.js';
 import { holdViewport, releaseViewport } from '../browser/viewport.js';
 import { resolveViewport } from '../shared/viewport.js';
+import { requestContext } from '../request-context.js';
 
 const NO_FOLLOW = fs.constants.O_NOFOLLOW ?? 0;
 const FLOW_FRAME_MAX_BYTES = 2 * 1024 * 1024;
@@ -51,6 +53,8 @@ export class FlowRecorder {
   private offFrame: (() => void) | null = null;
   private frameNumber = 0;
   private dir = '';
+  private captureQueue: Promise<unknown> = Promise.resolve();
+  private capturingCdp: CdpSession | null = null;
 
   constructor(
     private readonly sessionId: string,
@@ -83,6 +87,24 @@ export class FlowRecorder {
     if (this.running) void this.start();
   }
 
+  captureScreenshot(cdp: CdpSession, fullPage: boolean): Promise<string> {
+    const capture = this.captureQueue.then(async () => {
+      if (this.cdp === cdp) await this.starting;
+      const generation = this.generation;
+      if (!this.current(cdp, generation)) return screenshot(cdp, fullPage);
+      this.capturingCdp = cdp;
+      try {
+        await cdp.send('Page.stopScreencast');
+        return await screenshot(cdp, fullPage);
+      } finally {
+        this.capturingCdp = null;
+        if (this.current(cdp, generation)) await requestContext.exit(() => this.startScreencast(cdp));
+      }
+    });
+    this.captureQueue = capture.catch(() => {});
+    return capture;
+  }
+
   private current(cdp: CdpSession, generation: number): boolean {
     return this.running && !this.isStopped() && this.cdp === cdp && this.generation === generation && this.activeCdp() === cdp;
   }
@@ -111,25 +133,26 @@ export class FlowRecorder {
         this.heldCdp = cdp;
       } catch { /* 视口配置错误由截图路径报错，录制退化为窗口视口 */ }
       if (!this.current(cdp, generation)) return;
-      const viewport = resolveViewport(this.env);
-      await cdp.send('Page.startScreencast', {
-        format: 'jpeg',
-        quality: 70,
-        maxWidth: viewport.width,
-        maxHeight: viewport.height,
-        everyNthFrame: 1,
-      });
+      await this.startScreencast(cdp);
       if (!this.current(cdp, generation)) return;
     } catch {
       if (this.current(cdp, generation)) this.cleanup();
     }
   }
 
+  private async startScreencast(cdp: CdpSession): Promise<void> {
+    const viewport = resolveViewport(this.env);
+    await cdp.send('Page.startScreencast', {
+      format: 'jpeg', quality: 70,
+      maxWidth: viewport.width, maxHeight: viewport.height, everyNthFrame: 1,
+    });
+  }
+
   private onFrame(cdp: CdpSession, generation: number, params: { data?: unknown; sessionId?: unknown; metadata?: { timestamp?: unknown } }): void {
     if (!this.current(cdp, generation)) return;
     const frameSession = typeof params.sessionId === 'number' ? params.sessionId : undefined;
     const data = typeof params.data === 'string' ? params.data : '';
-    if (data && this.frames.length < FLOW_MAX_FRAMES) {
+    if (data && this.capturingCdp !== cdp && this.frames.length < FLOW_MAX_FRAMES) {
       try {
         const bytes = Buffer.from(data, 'base64');
         const viewport = resolveViewport(this.env);
@@ -143,7 +166,7 @@ export class FlowRecorder {
           this.frames.push({ file, t: Math.round(timestamp) });
         }
       } catch { /* 单帧失败不能中断业务动作 */ }
-    } else if (data) {
+    } else if (data && this.capturingCdp !== cdp) {
       this.droppedFrameCount++;
     }
     if (frameSession !== undefined) {
@@ -159,6 +182,7 @@ export class FlowRecorder {
     this.generation++;
     if (!this.running) return;
     this.running = false;
+    await this.captureQueue;
     const cdp = this.cdp;
     if (cdp) {
       try { await cdp.send('Page.stopScreencast'); } catch { /* 页面可能已关闭 */ }

@@ -100,7 +100,7 @@ export const reportClientEvidence = String.raw`
     const fullscreen = button('', toggleReplayFullscreen, 'replay-control'); fullscreen.setAttribute('id', 'replay-fullscreen');
     setReplayControl(fullscreen, 'fullscreen');
     stage.append(replayImage); controls.append(replayButton, replayRange, replayTime, speed, fullscreen);
-    player.append(stage, controls, node('p', 'small muted', '按已记录截图帧回放，不是视频文件。'));
+    player.append(stage, controls);
     if (data.cases[currentCase].flow && data.cases[currentCase].flow.truncated) player.append(node('p', 'alert', '回放不完整：录制达到帧数上限。'));
     get('player-home').replaceChildren(player);
     const chapters = get('replay-chapters'); chapters.replaceChildren();

@@ -435,6 +435,10 @@ describe('report 真实判定回归（review-r2 反例）', () => {
     expect(boundary.textContent).toContain('验证审批详情');
     expect(boundary.textContent).toContain('验证计划外补充场景');
     expect(boundary.textContent).toContain('覆盖计划缺失 1 项');
+    expect(boundary.querySelectorAll('.scope-card')).toHaveLength(4);
+    expect(boundary.querySelectorAll('.coverage-metric')).toHaveLength(4);
+    expect(boundary.querySelector('.coverage-missing')?.textContent).toContain('验证审批详情');
+    expect(boundary.textContent).not.toContain('array');
     expect(dom.el('scenarios').textContent).not.toContain('sprint-42548-618');
     expect(dom.el('scenarios').textContent).not.toContain('sprint-missing-999');
     expect(dom.el('scenarios').textContent).toContain('验证净含量文本输入（500g）');

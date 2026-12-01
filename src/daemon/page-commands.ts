@@ -7,7 +7,6 @@ import * as path from 'node:path';
 import * as crypto from 'node:crypto';
 import {
   navigate, clickNode, typeIntoNode, pressKey, selectOption, TargetNotFoundError,
-  screenshot as captureScreenshot,
 } from '../browser/interactions.js';
 import {
   fillNode, uploadFiles, hoverNode, scrollNode, backHistory, refreshPage,
@@ -349,7 +348,7 @@ export class PageCommands {
     const startedAt = Date.now();
     const after = this.nt?.getLastFinishedActionId() ?? '';
     try {
-      const data = await captureScreenshot(cdp, fullPage);
+      const data = await this.deps.flow.captureScreenshot(cdp, fullPage);
       const buf = Buffer.from(data, 'base64');
       const file = this.writeScreenshot(buf);
       const endedAt = Date.now();
@@ -376,8 +375,8 @@ export class PageCommands {
     const startedAt = Date.now();
     try {
       let data: string;
-      try { data = await captureScreenshot(cdp, true); }
-      catch { data = await captureScreenshot(cdp, false); }
+      try { data = await this.deps.flow.captureScreenshot(cdp, true); }
+      catch { data = await this.deps.flow.captureScreenshot(cdp, false); }
       return { path: this.writeScreenshot(Buffer.from(data, 'base64')), startedAt, endedAt: Date.now() };
     } catch (e) {
       return { error: redactText((e as Error).message), startedAt, endedAt: Date.now() };

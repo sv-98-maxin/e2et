@@ -24,6 +24,8 @@ import * as vm from 'node:vm';
 class HandoffCdp {
   calls: Array<{ method: string; params?: Record<string, unknown> }> = [];
   closeCalled = false;
+  screencastRunning = false;
+  pollutedCaptures = 0;
   /** callOnNode 返回值覆盖（F4 测试用） */
   callOnNodeResult: unknown = null;
   private listeners = new Map<string, Array<(params: any) => void>>();
@@ -41,6 +43,9 @@ class HandoffCdp {
 
   async send<T = any>(method: string, params: Record<string, unknown> = {}): Promise<T> {
     this.calls.push({ method, params });
+    if (method === 'Page.startScreencast') this.screencastRunning = true;
+    if (method === 'Page.stopScreencast') this.screencastRunning = false;
+    if (method === 'Page.navigate') setTimeout(() => this.emit('Page.loadEventFired', {}), 0);
     if (method === 'Page.enable' || method === 'Network.enable') return {} as T;
     if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'main', loaderId: '', url: 'about:blank', securityOrigin: '' } } } as T;
     if (method === 'Page.addScriptToEvaluateOnNewDocument') return { identifier: '1' } as T;
@@ -59,7 +64,10 @@ class HandoffCdp {
     if (method === 'Page.reload') return {} as T;
     if (method === 'Page.getNavigationHistory') return { currentIndex: 1, entries: [{ url: 'https://example.test/a' }] } as T;
     if (method === 'Page.navigateToHistoryEntry') return {} as T;
-    if (method === 'Page.captureScreenshot') return { data: 'iVBORw0KGgo=' } as T;
+    if (method === 'Page.captureScreenshot') {
+      if (this.screencastRunning) this.pollutedCaptures++;
+      return { data: 'iVBORw0KGgo=' } as T;
+    }
     // F2：cssContentSize 是 CSS 尺寸（clip 用）；contentSize 是废弃 DP 尺寸，故意不同以验证选对
     if (method === 'Page.getLayoutMetrics') return { cssVisualViewport: { pageX: 0, pageY: 0 }, cssContentSize: { width: 2000, height: 3000 }, contentSize: { width: 4000, height: 6000 } } as T;
     if (method === 'Input.dispatchKeyEvent') return {} as T;
@@ -262,10 +270,12 @@ describe('迭代42176：page screenshot daemon', () => {
   it('full-page → Page.getLayoutMetrics + clip', async () => {
     const cdp = new HandoffCdp();
     await withSession(cdp, async (client) => {
+      await client.request('page.open', { url: 'https://example.test/', intent: '开始录制' });
       await client.request('page.screenshot', { intent: '整页', full_page: true });
       expect(cdp.calls.find((c) => c.method === 'Page.getLayoutMetrics')).toBeTruthy();
       const shot = cdp.calls.find((c) => c.method === 'Page.captureScreenshot');
       expect(shot!.params?.clip).toMatchObject({ x: 0, y: 0, width: 2000, height: 3000, scale: 1 });
+      expect(cdp.pollutedCaptures).toBe(0);
     });
   }, 15000);
 
@@ -277,6 +287,17 @@ describe('迭代42176：page screenshot daemon', () => {
       expect(r1.path).not.toBe(r2.path);
       expect(fs.existsSync(r1.path)).toBe(true);
       expect(fs.existsSync(r2.path)).toBe(true);
+    });
+  }, 15000);
+
+  it('动作自动截图也与录制互斥', async () => {
+    const cdp = new HandoffCdp();
+    await withSession(cdp, async (client) => {
+      await client.request('page.open', { url: 'https://example.test/', intent: '开始录制' });
+      await client.request('page.click', { target: 'css=button', intent: '自动截图' });
+      expect(cdp.calls.some(call => call.method === 'Page.captureScreenshot')).toBe(true);
+      expect(cdp.pollutedCaptures).toBe(0);
+      expect(cdp.screencastRunning).toBe(true);
     });
   }, 15000);
 });

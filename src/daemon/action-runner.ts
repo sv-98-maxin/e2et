@@ -6,7 +6,6 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as crypto from 'node:crypto';
 import type { CdpSession } from '../browser/daemon-client.js';
-import { screenshot as captureScreenshot } from '../browser/interactions.js';
 import { createFrameView, FrameUnavailableError } from '../browser/frame-view.js';
 import {
   parseTargetSpec,
@@ -31,6 +30,7 @@ import type { DaemonRequest, DaemonResponse } from './protocol.js';
 import type { PageContext } from './page-context.js';
 import { resolveFrameId, type PageObservers } from './page-observers.js';
 import type { SessionValues } from './session-values.js';
+import type { FlowRecorder } from './flow-recorder.js';
 import { requestContext, releaseRequestInputs } from '../request-context.js';
 import {
   ACTION_SETTLE_TIMEOUT_MS, DOM_IDLE_MS, NAV_TIMEOUT_MS, SETTLE_MS,
@@ -54,6 +54,7 @@ export interface ActionRunnerDeps {
   observers: () => PageObservers | null;
   networkTrace: () => NetworkTrace | null;
   values: SessionValues;
+  flow: FlowRecorder;
   lifecycleSnapshot: () => Readonly<LifecycleSnapshot>;
 }
 
@@ -706,8 +707,8 @@ export class ActionRunner {
     const startedAt = Date.now();
     try {
       let data: string;
-      try { data = await captureScreenshot(cdp, true); }
-      catch { data = await captureScreenshot(cdp, false); }
+      try { data = await this.deps.flow.captureScreenshot(cdp, true); }
+      catch { data = await this.deps.flow.captureScreenshot(cdp, false); }
       const buf = Buffer.from(data, 'base64');
       const shotsDir = path.join(e2etRoot(), 'workspace', 'screenshots');
       ensurePrivateDir(shotsDir, true);

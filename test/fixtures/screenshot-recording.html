@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>截图与录制共存验证</title>
+<style>
+  body { margin: 0; font: 16px sans-serif; background: #fff; }
+  main { margin: 32px; }
+  #marker { height: 240px; background: rgb(40, 130, 80); }
+  #columns { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; }
+  section { padding: 24px; background: #edf2f7; }
+  #tail { margin-top: 1200px; padding: 24px; background: #263a50; color: white; }
+</style>
+<main>
+  <h1>截图与录制共存验证</h1>
+  <div id="marker"></div>
+  <div id="columns"><section>左侧内容</section><section>中间内容</section><section>右侧内容</section></div>
+  <p id="changes">0</p>
+  <button id="probe" type="button">读取布局</button>
+  <div id="tail">整页截图底部</div>
+</main>
+<script>
+  if (location.search === '?short') document.querySelector('#tail').style.marginTop = '20px';
+  window.viewportSamples = [];
+  window.viewportChanges = 0;
+  window.fixtureTick = 0;
+  function recordSize() {
+    const width = innerWidth, markerWidth = document.querySelector('#marker').getBoundingClientRect().width;
+    const previous = window.viewportSamples.at(-1);
+    if (!previous || previous.width !== width || previous.markerWidth !== markerWidth) {
+      window.viewportSamples.push({ width, markerWidth, time: Date.now() });
+      window.viewportChanges = Math.max(0, window.viewportSamples.length - 1);
+    }
+    requestAnimationFrame(recordSize);
+  }
+  recordSize();
+  setInterval(() => { document.querySelector('#changes').textContent = String(++window.fixtureTick); }, 50);
+</script>
+</html>

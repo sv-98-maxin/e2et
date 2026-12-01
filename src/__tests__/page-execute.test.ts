@@ -17,6 +17,8 @@ class ExecuteCdp {
   result: Record<string, unknown> = { type: 'object', value: { count: 3 } };
   exception?: { text: string; exception?: { description: string } };
   screenshotError?: string;
+  screencastRunning = false;
+  pollutedCaptures = 0;
   evaluateGenerated = false;
   evaluationContext: Record<string, unknown> = {};
   private listeners = new Map<string, Array<(params: any) => void>>();
@@ -30,7 +32,11 @@ class ExecuteCdp {
   close(): void {}
   async send<T = any>(method: string, params: Record<string, unknown> = {}): Promise<T> {
     this.calls.push({ method, params });
+    if (method === 'Page.startScreencast') this.screencastRunning = true;
+    if (method === 'Page.stopScreencast') this.screencastRunning = false;
+    if (method === 'Page.navigate') setTimeout(() => { for (const handler of this.listeners.get('Page.loadEventFired') ?? []) handler({}); }, 0);
     if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'main', loaderId: '', url: 'about:blank', securityOrigin: '' } } } as T;
+    if (method === 'Accessibility.getFullAXTree') return { nodes: [] } as T;
     if (method === 'Page.addScriptToEvaluateOnNewDocument') return { identifier: '1' } as T;
     if (method === 'Runtime.evaluate') {
       if (!this.evaluateGenerated) return { result: this.result, exceptionDetails: this.exception } as T;
@@ -43,6 +49,7 @@ class ExecuteCdp {
       }
     }
     if (method === 'Page.captureScreenshot') {
+      if (this.screencastRunning) this.pollutedCaptures++;
       if (this.screenshotError) throw new Error(this.screenshotError);
       return { data: PNG } as T;
     }
@@ -94,6 +101,17 @@ describe('page.execute 回归（daemon + fake CDP）', () => {
     expression: 'readData()', intent: '读取页面数据', ...params,
   });
 
+  it('录制运行时，execute 自动截图暂停并恢复录制', async () => {
+    const cdp = new ExecuteCdp();
+    await withDaemon(cdp, async (client) => {
+      await client.request('page.open', { url: 'https://example.test/', intent: '开始录制' });
+      expect(cdp.screencastRunning).toBe(true);
+      await execute(client);
+      expect(cdp.pollutedCaptures).toBe(0);
+      expect(cdp.screencastRunning).toBe(true);
+    });
+  });
+
   it.each([
     ['object', { count: 3, nested: { name: '商品' } }],
     ['array', [false, 0, null, '']],
@@ -107,6 +125,7 @@ describe('page.execute 回归（daemon + fake CDP）', () => {
       expect(res.result).toEqual(value);
       expect(action(id)).toMatchObject({ result: { ok: true }, execute_result: value });
       expect(action(id).screenshot_path).toBe(res.screenshot_path);
+      expect(cdp.pollutedCaptures).toBe(0);
       expect(fs.readFileSync(res.screenshot_path).toString('base64')).toBe(PNG);
       expect(fs.statSync(res.screenshot_path).mode & 0o777).toBe(0o600);
       expect(fs.statSync(path.dirname(res.screenshot_path)).mode & 0o777).toBe(0o700);

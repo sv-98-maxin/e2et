@@ -60,6 +60,7 @@ describe('报告交互合同', () => {
     expect(dom.el('evidence-tabs').hidden).toBe(true);
     expect(dom.el('evidence-context').textContent).toContain('选择一项验收结果');
     expect(dom.el('evidence-panel').textContent).toContain('没有选中的验收项');
+    expect(dom.document.querySelector('#evidence-index')).toBe(null);
     const row = dom.el('checks').querySelector('.check')!;
     row.click();
     expect(row.classList.contains('selected')).toBe(true);
@@ -110,6 +111,21 @@ describe('报告交互合同', () => {
     expect(incomplete.document.querySelector('#report-footer')).toBe(null);
     expect(incomplete.document.querySelector('#scope-note')).toBe(null);
     expect(incomplete.el('checks').textContent).toContain('未验证');
+  });
+  it('场景依据保持对应关系，完整范围的空列表显示明确说明', () => {
+    const data = acceptanceReport();
+    data.cases[0].coverage = { plan: ['库存验收'], executed: ['库存验收'], missing: [], unplanned: [] };
+    const dom = renderDom(data), context = dom.el('context');
+    expect(context.querySelectorAll('.scope-card')).toHaveLength(1);
+    expect(context.querySelector('.scope-meta')?.textContent).toContain('1/2 项验收通过');
+    const source = context.querySelector('.scope-source')!;
+    expect(source.querySelector('strong')?.textContent).toBe('库存验收');
+    expect(source.querySelector('span')?.textContent).toContain('独立验收说明');
+    expect(context.querySelector('.scope-sources')?.open).toBe(false);
+    expect(context.querySelector('.coverage-details')?.open).toBe(false);
+    const groups = context.querySelectorAll('.coverage-group');
+    expect(groups.find(group => group.querySelector('strong')?.textContent === '缺失')?.querySelector('li')?.textContent).toBe('无缺失');
+    expect(groups.find(group => group.querySelector('strong')?.textContent === '计划外')?.querySelector('li')?.textContent).toBe('无计划外项');
   });
   it('默认使用浅色主题，手动切换后进入深色', () => {
     const dom = renderDom(report());
@@ -173,6 +189,12 @@ describe('报告交互合同', () => {
     row.click();
     expect(dom.el('evidence-panel').textContent).toContain('保留换行并自动换行');
     expect(dom.el('evidence-panel').textContent).toContain('已保留换行并自动换行');
+  });
+  it('回放只展示用例名，不重复解释截图和视频', () => {
+    const dom = renderDom(report());
+    dom.el('flow-replay').click();
+    expect(dom.el('replay-case-name').textContent).toBe('库存');
+    expect(dom.el('player').textContent).not.toContain('不是视频文件');
   });
   it('播放器放大后蒙层关闭会归还播放器并停止播放', () => {
     const dom = renderDom(report());
