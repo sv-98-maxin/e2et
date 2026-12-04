@@ -65,6 +65,37 @@ describe('请求级 CDP transport 收口（真实 WebSocket，有限协议时序
     return { signal: controller.signal, onProgress, inputCleanups: new Map() };
   }
 
+  it('debug 工具 sourceURL 不吞 CDP 包装的函数结束括号', async () => {
+    const ctx = { ...context(new AbortController()), debuggerTools: true };
+    const wire = await cdpFixture(ctx, (message, peer) => {
+      if (message.method !== 'Runtime.callFunctionOn') return true;
+      try {
+        const value = new Function('return (' + message.params.functionDeclaration + ')')()();
+        peer.send(JSON.stringify({ id: message.id, result: { result: { type: 'number', value } } }));
+      } catch (error) { peer.send(JSON.stringify({ id: message.id, error: { message: (error as Error).message } })); }
+      return false;
+    });
+    try {
+      const result = await requestContext.run(ctx, () => wire.cdp.send<{ result: { value: number } }>('Runtime.callFunctionOn', { functionDeclaration: 'function(){ return 7; }', returnByValue: true }));
+      expect(result.result.value).toBe(7);
+      expect(wire.messages[0].params.functionDeclaration).toContain('sourceURL=e2et://tools/runtime.js');
+    } finally { await wire.close(); }
+  });
+
+  it('debug 输入释放在自身清理预算内失败，不占满 stop 的 10 秒回收窗口', async () => {
+    const controller = new AbortController(), ctx = context(controller);
+    const wire = await cdpFixture(ctx, message => message.params.type !== 'keyUp');
+    try {
+      await requestContext.run(ctx, () => wire.cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' }));
+      controller.abort(new Error('debug cancelled'));
+      const started = Date.now();
+      const released = await requestContext.run({ ...ctx, cleanupDeadlineMs: started + 100 }, releaseRequestInputs);
+      expect(released).toBe(false);
+      expect(Date.now() - started).toBeLessThan(1000);
+      expect(wire.messages.filter(message => message.params.type === 'keyUp')).toHaveLength(1);
+    } finally { await wire.close(); }
+  });
+
   it('dispose开始到dialog：dispose80ms完成后仍等dismiss450ms，并drain等待期间新增dialog', async () => {
     const previousHome = process.env.E2ET_HOME;
     const traceHome = fs.mkdtempSync(path.join(os.tmpdir(), 'dispose-dialog-'));

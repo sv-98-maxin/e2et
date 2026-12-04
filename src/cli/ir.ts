@@ -59,6 +59,7 @@ async function irCheck(d: Deps, argv: string[]): Promise<number> {
     }
   }
   const result = judgeIr(snapshot.ir, { trace });
+  if (result.checked.failures.some(failure => failure.rule === 'SESSION_DEBUGGED')) return emitError(d, 'SESSION_DEBUGGED', '关联 trace 使用过 debug，不可落库；请从普通会话重新录制', undefined, EXIT_VALIDATION);
   if (!result.checked.passed || result.checked.skipped.length) return emitError(d, 'CHECK_FAILED', 'ir check 未通过', JSON.stringify(result), EXIT_VALIDATION);
   if (!result.regressible) return emitError(d, 'JUDGE_REJECTED', `judge 判拒（${result.reasons.length} 条）`, JSON.stringify(result.reasons, null, 2), EXIT_VALIDATION);
   return emitOk(d, { ...result.checked, regressible: result.regressible, reasons: result.reasons });

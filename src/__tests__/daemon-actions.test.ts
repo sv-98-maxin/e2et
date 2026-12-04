@@ -310,6 +310,34 @@ describe('操作命令集成（daemon + fake CDP）', () => {
     return { socket, done };
   }
 
+  it('普通 state 读取在途时不允许启用 Debugger，避免把旧工具请求卡在暂停里', async () => {
+    let release: (() => void) | undefined, enter!: () => void;
+    const entered = new Promise<void>(resolve => { enter = resolve; });
+    class ReadingCdp extends ActionCdp {
+      block = false;
+      private async hold(): Promise<void> {
+        if (this.block) { enter(); await new Promise<void>(resolve => { release = resolve; }); }
+      }
+      override async send<T>(method: string, params: Record<string, unknown> = {}): Promise<T> {
+        await this.hold();
+        return super.send<T>(method, params);
+      }
+      override async evaluate<T>(expression: string): Promise<T> { await this.hold(); return super.evaluate<T>(expression); }
+    }
+    const cdp = new ReadingCdp(), { socket, done } = await boot(cdp);
+    const first = await DaemonClient.connect(socket), second = await DaemonClient.connect(socket);
+    cdp.block = true;
+    const reading = first.request('page.state', {});
+    try {
+      await entered;
+      await expect(second.request('debug.enable', {})).rejects.toMatchObject({ code: 'BUSY' });
+      cdp.block = false; release!(); await reading;
+    } finally {
+      cdp.block = false; release?.(); await reading.catch(() => {});
+      await second.request('stop', {}); first.close(); second.close(); await done;
+    }
+  }, 15000);
+
   it('click [0] 索引 → clickNode + DOM 派发 + settled_by idle（无请求）', async () => {
     const cdp = new ActionCdp();
     const { socket, done } = await boot(cdp);

@@ -343,6 +343,7 @@ export function writeSessionStart(f: SessionTraceFields): void {
 export interface SessionEndExtras {
   /** 会话是否用过 mock(用过即不可落库) */
   mocked?: boolean;
+  debugged?: boolean;
   /** 断言统计 */
   asserts?: { total: number; pass: number };
   /** 超时动作数量(settled_by 含 timeout 的 action 数) */
@@ -360,6 +361,7 @@ export function writeSessionEnd(
     ts: Date.now(),
     result,
     ...(extras.mocked ? { mocked: true } : {}),
+    ...(extras.debugged ? { debugged: true } : {}),
     ...(extras.asserts ? { asserts: extras.asserts } : {}),
     ...(extras.timeouts !== undefined ? { timeouts: extras.timeouts } : {}),
     ended_at: new Date().toISOString(),

@@ -69,43 +69,90 @@ export const reportClientEvidence = String.raw`
     const label = node('div', 'image-label'), picker = node('div', 'row small step-images'), stage = node('div', 'image-stage');
     root.append(label, picker, stage); renderImages(entry.scope, event, label, picker, stage);
   }
-  function replayChapter(scope, event, index) {
-    const control = button('', () => {
-      const startedAt = Number(event.startedAt), start = replayFrames[0].startedAt;
-      let frameIndex = 0;
-      if (Number.isFinite(startedAt) && Number.isFinite(start)) replayFrames.forEach((frame, index) => { if (frame.startedAt <= startedAt) frameIndex = index; });
-      seekReplay(replayTimes[frameIndex]);
-    }, 'chapter');
+  function caseVideo(caseIndex) {
+    const flow = record(data.cases[caseIndex].flow), video = flow.video;
+    return record(video) && videoSafe(video) ? video : undefined;
+  }
+  function chapterEvents(caseIndex) { return allEvents[caseIndex].filter(isReplayChapter); }
+  function videoSecondOf(event) {
+    const flow = record(data.cases[currentCase].flow), at = Number(event.startedAt), start = Number(flow.startedAt);
+    return Number.isFinite(at) && Number.isFinite(start) ? Math.max(0, (at - start) / 1000) : 0;
+  }
+  function seekChapter(event) {
+    if (replayVideo) { replayVideo.currentTime = videoSecondOf(event); paintVideoChapter(); return; }
+    const startedAt = Number(event.startedAt), start = replayFrames.length ? replayFrames[0].startedAt : NaN;
+    let frameIndex = 0;
+    if (Number.isFinite(startedAt) && Number.isFinite(start)) replayFrames.forEach((frame, index) => { if (frame.startedAt <= startedAt) frameIndex = index; });
+    seekReplay(replayTimes[frameIndex]);
+  }
+  function paintVideoChapter() {
+    if (!replayVideo) return;
+    const seconds = Number(replayVideo.currentTime) || 0;
+    let current;
+    chapterEvents(currentCase).forEach(event => { if (videoSecondOf(event) <= seconds) current = event; });
+    get('replay-chapters').querySelectorAll('.chapter').forEach(chapter => chapter.setAttribute('aria-current', String(Boolean(current) && chapter.dataset.eventId === current.id)));
+  }
+  function fixStreamDuration() {
+    // 流式录制的 WebM 头部没有时长，浏览器报 Infinity；先跳到极大位置逼它算完，再回到开头。
+    if (!replayVideo || replayVideo.duration !== Infinity || replayDurationFix) return;
+    replayDurationFix = true;
+    replayVideo.addEventListener('timeupdate', () => {
+      if (!replayDurationFix || replayVideo.duration === Infinity) return;
+      replayDurationFix = false; replayVideo.currentTime = 0;
+    });
+    replayVideo.currentTime = 1e101;
+  }
+  function buildVideoPlayer(video) {
+    // 纯视频 WebM 在部分 Chrome 下不展示原生倍速，由报告提供统一入口。
+    const element = node('video', 'replay-video');
+    element.setAttribute('controls', ''); element.setAttribute('playsinline', ''); element.setAttribute('preload', 'metadata');
+    element.setAttribute('aria-label', '全流程录像 · ' + caseName(data.cases[currentCase]));
+    element.src = video.src; element.playbackRate = replaySpeed;
+    element.addEventListener('loadedmetadata', fixStreamDuration);
+    element.addEventListener('timeupdate', paintVideoChapter);
+    return element;
+  }
+  function replayChapter(event, index) {
+    const control = button('', () => seekChapter(event), 'chapter');
     control.dataset.eventId = event.id;
     control.append(node('span', 'chapter-number', String(index + 1).padStart(2, '0')), node('span', 'chapter-title', stepTitle(event)), badge(status(event)));
     return control;
   }
   function renderReplay() {
-    const images = caseImages(currentCase);
-    get('flow-replay').disabled = images.length < 2;
-    get('flow-replay').title = images.length < 2 ? '至少需要两帧有效截图，当前用例不能回放' : '只回放当前选中的用例';
+    const video = caseVideo(currentCase), images = video ? [] : caseImages(currentCase);
+    get('flow-replay').disabled = !video && images.length < 2;
+    get('flow-replay').title = video ? '只回放当前选中的用例' : images.length < 2 ? '至少需要两帧有效截图，当前用例不能回放' : '只回放当前选中的用例';
     get('flow-replay').setAttribute('aria-expanded', 'true');
     replayFrames = images; replayIndex = 0; replayPosition = 0; buildReplayTimes();
     const player = node('div', 'replay'); player.setAttribute('id', 'player');
-    replayImage = node('img'); replayImage.alt = '全流程回放画面';
-    replayButton = button('', () => { if (replayPlaying) stopReplay(); else startReplay(); }, 'replay-control'); replayButton.setAttribute('id', 'replay-play');
-    setReplayControl(replayButton, 'play');
-    replayRange = node('input', 'replay-progress'); replayRange.setAttribute('id', 'replay-seek'); replayRange.type = 'range'; replayRange.min = '0'; replayRange.max = '1000'; replayRange.step = '1'; replayRange.value = '0';
-    replayRange.setAttribute('aria-label', '全流程回放进度'); replayRange.addEventListener('input', event => seekReplay(event.target.value));
-    replayTime = node('span', 'small mono replay-time'); replayTime.setAttribute('id', 'replay-time');
+    const stage = node('div', 'replay-stage');
     const speed = node('select', 'replay-speed'); speed.setAttribute('id', 'replay-speed'); speed.setAttribute('aria-label', '回放倍速');
-    ['0.5', '1', '1.5', '2'].forEach(value => { const option = node('option', '', value + '×'); option.value = value; speed.append(option); });
-    speed.value = '1'; speed.addEventListener('change', event => setReplaySpeed(event.target.value));
-    const stage = node('div', 'replay-stage'), controls = node('div', 'replay-controls row');
-    const fullscreen = button('', toggleReplayFullscreen, 'replay-control'); fullscreen.setAttribute('id', 'replay-fullscreen');
-    setReplayControl(fullscreen, 'fullscreen');
-    stage.append(replayImage); controls.append(replayButton, replayRange, replayTime, speed, fullscreen);
-    player.append(stage, controls);
-    if (data.cases[currentCase].flow && data.cases[currentCase].flow.truncated) player.append(node('p', 'alert', '回放不完整：录制达到帧数上限。'));
+    ['0.5', '1', '1.5', '2', '3'].forEach(value => { const option = node('option', '', value + '×'); option.value = value; speed.append(option); });
+    speed.value = String(replaySpeed); speed.addEventListener('change', event => setReplaySpeed(event.target.value));
+    if (video) {
+      replayVideo = buildVideoPlayer(video); replayDurationFix = false;
+      stage.append(replayVideo); player.append(stage);
+      const controls = node('div', 'replay-controls row');
+      controls.append(node('p', 'small muted', '录像 ' + video.width + '×' + video.height + ' · ' + video.mimeType + ' · 录制时长 ' + clock(video.durationMs)), speed);
+      player.append(controls);
+    } else {
+      replayVideo = undefined;
+      replayImage = node('img'); replayImage.alt = '全流程回放画面';
+      replayButton = button('', () => { if (replayPlaying) stopReplay(); else startReplay(); }, 'replay-control'); replayButton.setAttribute('id', 'replay-play');
+      setReplayControl(replayButton, 'play');
+      replayRange = node('input', 'replay-progress'); replayRange.setAttribute('id', 'replay-seek'); replayRange.type = 'range'; replayRange.min = '0'; replayRange.max = '1000'; replayRange.step = '1'; replayRange.value = '0';
+      replayRange.setAttribute('aria-label', '全流程回放进度'); replayRange.addEventListener('input', event => seekReplay(event.target.value));
+      replayTime = node('span', 'small mono replay-time'); replayTime.setAttribute('id', 'replay-time');
+      const fullscreen = button('', toggleReplayFullscreen, 'replay-control'); fullscreen.setAttribute('id', 'replay-fullscreen');
+      setReplayControl(fullscreen, 'fullscreen');
+      const controls = node('div', 'replay-controls row');
+      stage.append(replayImage); controls.append(replayButton, replayRange, replayTime, speed, fullscreen);
+      player.append(stage, controls);
+      if (record(data.cases[currentCase].flow).truncated) player.append(node('p', 'alert', '回放不完整：录制达到帧数上限。'));
+    }
     get('player-home').replaceChildren(player);
     const chapters = get('replay-chapters'); chapters.replaceChildren();
-    const events = allEvents[currentCase].filter(event => event.type === 'action');
-    events.forEach((event, index) => chapters.append(replayChapter(scopes.find(scope => scope.caseIndex === currentCase && scope.allEvents.some(item => item.id === event.id)) || { caseIndex: currentCase, events: allEvents[currentCase] }, event, index)));
-    renderReplayFrame(0);
+    chapterEvents(currentCase).forEach((event, index) => chapters.append(replayChapter(event, index)));
+    if (video) paintVideoChapter(); else renderReplayFrame(0);
   }
 `;

@@ -7,61 +7,75 @@ import { screenshot } from '../browser/interactions.js';
 import { holdViewport, releaseViewport } from '../browser/viewport.js';
 import { resolveViewport } from '../shared/viewport.js';
 import { requestContext } from '../request-context.js';
+import { FlowVideoHost, type FlowVideoDescriptor, type FlowVideoHostOptions } from './flow-video-host.js';
 
 const NO_FOLLOW = fs.constants.O_NOFOLLOW ?? 0;
-const FLOW_FRAME_MAX_BYTES = 2 * 1024 * 1024;
-const FLOW_MAX_FRAMES = Math.max(1, parseInt(process.env.E2ET_FLOW_MAX_FRAMES ?? '5400', 10) || 5400);
-
-/** 全页截图会临时缩放渲染表面，screencast 随之发出缩水帧；只有 JPEG 头里的真实尺寸可信。 */
-function jpegSize(bytes: Buffer): { width: number; height: number } | undefined {
-  let offset = 2;
-  while (offset + 9 < bytes.length) {
-    if (bytes[offset] !== 0xff) { offset++; continue; }
-    const marker = bytes[offset + 1]!;
-    if (marker === 0xd8 || marker === 0xd9 || (marker >= 0xd0 && marker <= 0xd7)) { offset += 2; continue; }
-    if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
-      return { height: bytes.readUInt16BE(offset + 5), width: bytes.readUInt16BE(offset + 7) };
-    }
-    offset += 2 + bytes.readUInt16BE(offset + 2);
-  }
-  return undefined;
-}
+const MAX_JPEG_BASE64_CHARS = Math.ceil(2 * 1024 * 1024 * 4 / 3) + 4;
+const VIDEO_FRAME_INTERVAL_MS = 1000 / 30;
 
 interface FlowFrame {
-  file: string;
+  data: string;
   t: number;
+}
+
+export interface FlowVideoPort {
+  start(width: number, height: number): Promise<string>;
+  draw(data: string, timestamp: number): Promise<void>;
+  finish(dir: string): Promise<FlowVideoDescriptor>;
+  close(): Promise<void>;
 }
 
 export interface FlowManifest {
   startedAt: number;
   endedAt: number;
-  frames: FlowFrame[];
-  truncated?: boolean;
-  droppedFrameCount?: number;
+  video: FlowVideoDescriptor;
 }
 
-/** 采集会话全流程 JPEG 帧；只供报告回放，不参与动作判定。 */
+/** 采集会话全流程画面，由同实例后台 target 的 MediaRecorder 编码；不参与动作判定。 */
 export class FlowRecorder {
   private running = false;
   private stopped = false;
   private generation = 0;
   private starting: Promise<void> | null = null;
   private startedAt = 0;
-  private frames: FlowFrame[] = [];
   private cdp: CdpSession | null = null;
   private heldCdp: CdpSession | null = null;
   private offFrame: (() => void) | null = null;
-  private frameNumber = 0;
   private dir = '';
   private captureQueue: Promise<unknown> = Promise.resolve();
   private capturingCdp: CdpSession | null = null;
+  private videoHost: FlowVideoPort | null = null;
+  private videoStarted = false;
+  private pendingFrame: FlowFrame | null = null;
+  private drainPromise: Promise<void> | null = null;
+  private videoError: Error | null = null;
+  private lastSampledAt = 0;
+
+  private log(message: string): void {
+    if (this.env.E2ET_FLOW_DEBUG === '1') console.error(`[flow] ${message}`);
+  }
 
   constructor(
     private readonly sessionId: string,
     private readonly env: NodeJS.ProcessEnv,
     private readonly activeCdp: () => CdpSession | null,
     private readonly isStopped: () => boolean,
-  ) {}
+    videoHost?: FlowVideoPort,
+  ) {
+    this.videoHost = videoHost ?? null;
+  }
+
+  async prepare(options: FlowVideoHostOptions): Promise<void> {
+    if (this.videoHost) return;
+    const host = new FlowVideoHost(options);
+    await host.prepare();
+    this.videoHost = host;
+  }
+
+  setVideoHost(host: FlowVideoPort): void {
+    if (this.running || this.videoStarted) throw new Error('流程录制已开始，不能替换 video host');
+    this.videoHost = host;
+  }
 
   async start(): Promise<void> {
     if (this.stopped || this.isStopped()) return;
@@ -73,6 +87,11 @@ export class FlowRecorder {
       ensurePrivateDir(this.dir, true);
       this.running = true;
       this.startedAt = Date.now();
+    }
+    if (this.videoHost && !this.videoStarted) {
+      const viewport = resolveViewport(this.env);
+      await this.videoHost.start(viewport.width, viewport.height);
+      this.videoStarted = true;
     }
     const previous = this.cdp;
     const generation = ++this.generation;
@@ -126,7 +145,6 @@ export class FlowRecorder {
     try {
       await cdp.send('Page.enable');
       if (!this.current(cdp, generation)) return;
-      // screencast 只录视口，窗口比页面窄时右侧内容会整块丢失。
       try {
         await holdViewport(cdp);
         if (!this.current(cdp, generation)) { void releaseViewport(cdp); return; }
@@ -143,7 +161,7 @@ export class FlowRecorder {
   private async startScreencast(cdp: CdpSession): Promise<void> {
     const viewport = resolveViewport(this.env);
     await cdp.send('Page.startScreencast', {
-      format: 'jpeg', quality: 70,
+      format: 'jpeg', quality: 85,
       maxWidth: viewport.width, maxHeight: viewport.height, everyNthFrame: 1,
     });
   }
@@ -152,71 +170,87 @@ export class FlowRecorder {
     if (!this.current(cdp, generation)) return;
     const frameSession = typeof params.sessionId === 'number' ? params.sessionId : undefined;
     const data = typeof params.data === 'string' ? params.data : '';
-    if (data && this.capturingCdp !== cdp && this.frames.length < FLOW_MAX_FRAMES) {
-      try {
-        const bytes = Buffer.from(data, 'base64');
-        const viewport = resolveViewport(this.env);
-        const size = jpegSize(bytes);
-        if (bytes.length <= FLOW_FRAME_MAX_BYTES && size && size.width === viewport.width && size.height === viewport.height) {
-          const file = `frame_${String(++this.frameNumber).padStart(6, '0')}.jpg`;
-          const target = path.join(this.dir, file);
-          const fd = fs.openSync(target, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | NO_FOLLOW, 0o600);
-          try { fs.writeFileSync(fd, bytes); } finally { fs.closeSync(fd); }
-          const timestamp = typeof params.metadata?.timestamp === 'number' ? params.metadata.timestamp * 1000 : Date.now();
-          this.frames.push({ file, t: Math.round(timestamp) });
-        }
-      } catch { /* 单帧失败不能中断业务动作 */ }
-    } else if (data && this.capturingCdp !== cdp) {
-      this.droppedFrameCount++;
+    if (data && data.length <= MAX_JPEG_BASE64_CHARS && this.capturingCdp !== cdp) {
+      const timestamp = typeof params.metadata?.timestamp === 'number' ? Math.round(params.metadata.timestamp * 1000) : Date.now();
+      this.queueFrame({ data, t: timestamp }, timestamp - this.lastSampledAt >= VIDEO_FRAME_INTERVAL_MS);
     }
     if (frameSession !== undefined) {
       void cdp.send('Page.screencastFrameAck', { sessionId: frameSession }).catch(() => {});
     }
   }
 
-  private droppedFrameCount = 0;
+  private queueFrame(frame: FlowFrame, accepted: boolean): void {
+    if (!accepted || !this.videoHost || this.videoError) return;
+    this.lastSampledAt = frame.t;
+    this.pendingFrame = frame;
+    this.scheduleDrain();
+  }
+
+  private scheduleDrain(): void {
+    if (this.drainPromise) return;
+    this.drainPromise = this.drainFrames().finally(() => {
+      this.drainPromise = null;
+      if (this.pendingFrame && !this.videoError) this.scheduleDrain();
+    });
+  }
+
+  private async drainFrames(): Promise<void> {
+    while (this.pendingFrame && !this.videoError) {
+      const frame = this.pendingFrame;
+      this.pendingFrame = null;
+      try { await this.videoHost!.draw(frame.data, frame.t); }
+      catch (error) { this.videoError = error as Error; }
+    }
+  }
+
+  private async flushFrames(): Promise<void> {
+    while (this.drainPromise) await this.drainPromise;
+    if (this.videoError) throw this.videoError;
+  }
 
   async stop(): Promise<void> {
     if (this.stopped) return;
     this.stopped = true;
     this.generation++;
-    if (!this.running) return;
-    this.running = false;
-    await this.captureQueue;
-    const cdp = this.cdp;
-    if (cdp) {
-      try { await cdp.send('Page.stopScreencast'); } catch { /* 页面可能已关闭 */ }
-      // 先截终态帧（viewport 租约还在），再 cleanup 释放
-      try {
-        const result = await cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 70 });
-        if (typeof result.data === 'string' && result.data) {
-          const bytes = Buffer.from(result.data, 'base64');
-          const viewport = resolveViewport(this.env);
-          const size = jpegSize(bytes);
-          if (bytes.length <= FLOW_FRAME_MAX_BYTES && size && size.width === viewport.width && size.height === viewport.height) {
-            const file = `frame_${String(++this.frameNumber).padStart(6, '0')}.jpg`;
-            const target = path.join(this.dir, file);
-            const fd = fs.openSync(target, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | NO_FOLLOW, 0o600);
-            try { fs.writeFileSync(fd, bytes); } finally { fs.closeSync(fd); }
-            if (this.frames.length >= FLOW_MAX_FRAMES) { this.frames.shift(); this.droppedFrameCount++; }
-            this.frames.push({ file, t: Date.now() });
-          }
-        }
-      } catch { /* 终态帧失败不影响主流程 */ }
-    }
-    this.cleanup();
-    if (!this.frames.length) return;
-    const manifest: FlowManifest = {
-      startedAt: this.startedAt,
-      endedAt: Date.now(),
-      frames: this.frames,
-      ...(this.droppedFrameCount > 0 ? { truncated: true, droppedFrameCount: this.droppedFrameCount } : {}),
-    };
+    let failure: Error | undefined;
     try {
-      const target = path.join(this.dir, 'manifest.json');
-      const fd = fs.openSync(target, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | NO_FOLLOW, 0o600);
-      try { fs.writeFileSync(fd, JSON.stringify(manifest)); } finally { fs.closeSync(fd); }
-    } catch { /* 报告会退化为只有关键截图 */ }
+      if (this.running) {
+        this.log(`stop: running=${this.running} videoStarted=${this.videoStarted}`);
+        this.running = false;
+        await this.captureQueue;
+        this.log('stop: captureQueue drained');
+        const cdp = this.cdp;
+        if (cdp) {
+          try { await cdp.send('Page.stopScreencast'); } catch { /* 页面可能已关闭 */ }
+          this.log('stop: screencast stopped');
+          try {
+            const result = await cdp.send<{ data?: unknown }>('Page.captureScreenshot', { format: 'jpeg', quality: 85 });
+            if (typeof result.data === 'string' && result.data && result.data.length <= MAX_JPEG_BASE64_CHARS) {
+              this.queueFrame({ data: result.data, t: Date.now() }, true);
+            }
+          } catch { /* 终态帧失败不影响已完成录像 */ }
+          this.log('stop: final frame captured');
+          await this.flushFrames();
+          this.log('stop: frames flushed');
+        }
+        this.cleanup();
+      }
+      if (this.videoHost && this.videoStarted) {
+        this.log('stop: finishing video');
+        const video = await this.videoHost.finish(this.dir);
+        this.log(`stop: video finished ${video.durationMs}ms`);
+        const manifest: FlowManifest = { startedAt: this.startedAt, endedAt: Date.now(), video };
+        const target = path.join(this.dir, 'manifest.json');
+        const fd = fs.openSync(target, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | NO_FOLLOW, 0o600);
+        try { fs.writeFileSync(fd, JSON.stringify(manifest)); } finally { fs.closeSync(fd); }
+      }
+    } catch (error) {
+      failure = error as Error;
+    } finally {
+      this.cleanup();
+      try { await this.videoHost?.close(); } catch (error) { failure ??= error as Error; }
+    }
+    if (failure) throw failure;
   }
 
   private cleanup(): void {

@@ -5,5 +5,6 @@ export default defineConfig({
     root: '.',
     include: ['src/**/*.test.ts'],
     globals: true,
+    setupFiles: ['src/__tests__/setup-flow-video.ts'],
   },
 });

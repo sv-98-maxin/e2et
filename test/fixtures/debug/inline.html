@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>内联坐标</title></head>
+<body>
+<button id="run">运行</button>
+<p>Unicode 坐标</p>
+<script>function inlineFault() {
+  const label = "😀";
+  throw new Error("inline:" + label);
+}
+document.querySelector('#run').onclick = inlineFault;
+</script>
+</body></html>

@@ -84,6 +84,7 @@ export function buildSourceFacts(sessionId: string, trace: string, readImage: (f
     const id = typeof raw.id === 'string' && raw.id ? raw.id : `${sessionId}:trace:${line}`;
     traceEventIds.set(raw, id);
     const result = record(raw.result) ? raw.result : undefined;
+    const debugData = raw.t === 'debug' && record(raw.data) ? raw.data : undefined;
     const actual = raw.t === 'capture' ? result?.value : raw.actual;
     const errorRaw = raw.error ?? (record(actual) ? actual.error : undefined) ?? result?.error;
     const error = errorRaw === undefined ? undefined : record(errorRaw)
@@ -92,7 +93,7 @@ export function buildSourceFacts(sessionId: string, trace: string, readImage: (f
     const type: ReportEvent['type'] = raw.t === 'action' ? 'action' : raw.t === 'assert' ? 'assert'
       : raw.t === 'capture' ? 'capture' : raw.t === 'screenshot' ? 'screenshot'
       : String(raw.t).endsWith('_error') || raw.t === 'error' ? 'error' : 'observation';
-    const status: ReportEvent['status'] = raw.status === 'error' || error ? 'error'
+    const status: ReportEvent['status'] = raw.t === 'debug' ? 'pass' : raw.status === 'error' || error ? 'error'
       : raw.status === 'fail' || raw.pass === false || result?.ok === false ? 'fail'
       : raw.status === 'not_run' || raw.executed === false || raw.t === 'assert' && raw.pass !== true ? 'not_run' : 'pass';
     const expected = record(raw.expect) ? raw.expect : undefined;
@@ -106,11 +107,13 @@ export function buildSourceFacts(sessionId: string, trace: string, readImage: (f
       : expected && Object.hasOwn(expected, 'value') ? expected.value
       : expected && Object.hasOwn(expected, 'equals') ? expected.equals
       : expected && Object.hasOwn(expected, 'contains') ? expected.contains : raw.expect;
-    const event = safe({ id, sequence: line * 2, type, kind: String(raw.kind ?? raw.check ?? raw.t), status,
+    const event = safe({ id, sequence: line * 2, type,
+      kind: raw.t === 'debug' && typeof raw.op === 'string' ? `debug:${raw.op}` : String(raw.kind ?? raw.check ?? raw.t), status,
       ...(typeof raw.group === 'string' && raw.group ? { group: raw.group } : {}),
       ...(raw.t === 'action' ? { actionId: id } : typeof raw.after === 'string' && raw.after ? { actionId: raw.after } : {}),
       ...(typeof raw.check_id === 'string' && raw.check_id ? { checkId: raw.check_id } : {}),
-      ...(typeof raw.intent === 'string' ? { intent: raw.intent } : {}),
+      ...(typeof raw.intent === 'string' ? { intent: raw.intent }
+        : debugData && typeof debugData.intent === 'string' ? { intent: debugData.intent } : {}),
       ...(time(raw.ts) !== undefined ? { startedAt: time(raw.ts) } : {}),
       ...(time(raw.ts_end) !== undefined ? { endedAt: time(raw.ts_end) } : {}),
       ...(typeof raw.executed === 'boolean' ? { executed: raw.executed } : raw.t === 'assert' && typeof raw.pass === 'boolean' || result?.ok === true ? { executed: true } : {}),

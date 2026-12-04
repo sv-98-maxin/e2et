@@ -2,6 +2,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
+import { pathToFileURL } from 'node:url';
 import { sessionsDir, traceDir, e2etRoot } from '../daemon/session-meta.js';
 import { ensurePrivateDir } from '../daemon/trace.js';
 import { renderReportHtml } from '../shared/report-render.js';
@@ -64,8 +65,10 @@ function validReport(v: unknown): v is ReportData & Ev {
         && ['pass', 'fail', 'error', 'not_run'].includes(String(event.status)))
       && Array.isArray(c.images) && c.images.every(image => record(image) && typeof image.id === 'string' && typeof image.eventId === 'string' && typeof image.src === 'string')
       && (c.flow === undefined || record(c.flow) && Number.isFinite(c.flow.startedAt) && Number.isFinite(c.flow.endedAt)
-        && Array.isArray(c.flow.frames) && c.flow.frames.every(frame => record(frame)
+        && ((Array.isArray(c.flow.frames) && c.flow.frames.every(frame => record(frame)
           && typeof frame.src === 'string' && Number.isFinite(frame.startedAt)))
+          || record(c.flow.video) && typeof c.flow.video.src === 'string' && typeof c.flow.video.mimeType === 'string'
+            && Number.isFinite(c.flow.video.durationMs) && Number.isFinite(c.flow.video.width) && Number.isFinite(c.flow.video.height)))
       && record(c.run) && c.run.mode === 'source' && typeof c.run.id === 'string' && results.includes(String(c.run.status))
       && (c.appendix === undefined || Array.isArray(c.appendix) && c.appendix.every(validStep))
       && (c.summary === undefined || typeof c.summary === 'string') && (c.duration === undefined || typeof c.duration === 'string')
@@ -284,6 +287,7 @@ export function mergeReports(sids: string[], env: NodeJS.ProcessEnv, linkedPath:
     report_schema_version: 2, title: String(projectReportValue(title || 'E2E 原生会话报告汇总').value), url: '', env: [...new Set(cases.map(c => c.env))].join(' / '),
     toolVersion: [...new Set(cases.map(c => c.toolVersion))].join(' / '), sessionId: sids.join(', '),
     result: conclusion, mocked: sources.some(s => s.mocked),
+    links: sources.map(s => ({ label: `来源报告 ${s.source.session_id}`, url: pathToFileURL(s.source.html).href })),
     summary: `聚合 ${sids.length} 份原生报告、${cases.length} 个用例、${steps.length} 个业务步骤、${assertions.length} 条断言；仅代表输入报告的验证范围，不能证明完整需求覆盖。各来源终态、环境和覆盖边界见用例详情。`,
     cases, coverage: {
       plan: null,

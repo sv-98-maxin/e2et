@@ -606,6 +606,40 @@ describe('ir build 前提拒绝', () => {
     expect(r.error.code).toBe('SESSION_MOCKED');
   });
 
+  it.each(['events', 'terminal'])('debug disable 后仍拒绝落 IR（%s）', async source => {
+    const events = happyPathTrace();
+    if (source === 'events') events.splice(1, 0,
+      { t: 'debug', id: 'd1', op: 'enable', result: { ok: true } },
+      { t: 'debug', id: 'd2', op: 'disable', result: { ok: true } });
+    else events.at(-1)!.debugged = true;
+    writeTrace(ctx, events);
+    const r = await buildIr('s_test');
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.error.code).toBe('SESSION_DEBUGGED');
+    expect(fs.existsSync(path.join(ctx.tmpHome, 'workspace', 'ir'))).toBe(false);
+  });
+
+  it('debug enable 失败不污染普通回归会话', async () => {
+    const events = happyPathTrace();
+    events.splice(1, 0, { t: 'debug', id: 'd1', op: 'enable', result: { ok: false } });
+    writeTrace(ctx, events);
+    expect((await buildIr('s_test')).ok).toBe(true);
+  });
+
+  it.each(['paused', 'ignored_pause', 'cleanup_pause'])('enable ACK 失败但已发生 %s 的会话拒绝落 IR', async op => {
+    const events = happyPathTrace();
+    events.splice(1, 0,
+      { t: 'debug', id: 'd1', op, data: { reason: 'exception' } },
+      { t: 'debug', id: 'd2', op: 'enable', result: { ok: false } },
+      { t: 'debug', id: 'd3', op: 'disable', data: { cleanup_complete: true } });
+    writeTrace(ctx, events);
+    const result = await buildIr('s_test');
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.code).toBe('SESSION_DEBUGGED');
+    expect(fs.existsSync(path.join(ctx.tmpHome, 'workspace', 'ir'))).toBe(false);
+  });
+
   it('trace 不存在拒', async () => {
     const r = await buildIr('nonexistent');
     expect(r.ok).toBe(false);

@@ -4,6 +4,8 @@ export interface RequestContext {
   signal: AbortSignal;
   onProgress: (deadlineMs: number) => void;
   inputCleanups: Map<object, Map<string, () => Promise<void>>>;
+  debuggerTools?: boolean;
+  cleanupDeadlineMs?: number;
 }
 
 export const requestContext = new AsyncLocalStorage<RequestContext>();

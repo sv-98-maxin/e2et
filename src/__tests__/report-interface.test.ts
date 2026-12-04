@@ -15,6 +15,15 @@ function testCase(id: string, result: ReportCase['result'] = 'PASS'): ReportCase
 function report(cases = [testCase('库存', 'FAIL')]): ReportData {
   return { report_schema_version: 2, title: '商品验收', result: 'FAIL', url: '', summary: '', env: 'default', sessionId: 'test', toolVersion: 'test', mocked: false, cases };
 }
+const WEBM = 'data:video/webm;codecs=vp9;base64,GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwH/////////FUmpZpkq17GDD0JATYCGQ2hyb21lV0FCQw==';
+function videoCase(): ReportCase {
+  const flowCase = testCase('录像', 'PASS');
+  flowCase.flow = {
+    startedAt: 1000, endedAt: 8000,
+    video: { src: WEBM, mimeType: 'video/webm;codecs=vp9', durationMs: 7000, width: 1440, height: 900 },
+  };
+  return flowCase;
+}
 
 function acceptanceReport(): ReportData {
   const data = report([testCase('独立验收', 'BLOCKED')]);
@@ -33,6 +42,21 @@ function acceptanceReport(): ReportData {
   return data;
 }
 describe('报告交互合同', () => {
+  it('失败诊断展示根因与来源，切换案例时不串结论、不改 FAIL', () => {
+    const data = report([testCase('库存', 'FAIL'), testCase('查询', 'PASS')]);
+    data.cases[0].failure_diagnoses = [{ run_id: 'run-original', case_id: '库存', failure_event_id: 'as1', status: 'located', origin: 'reproduction',
+      root_cause: '复现中库存投影少了两个记录', recommendation: '检查投影字段', missing_facts: [], evidence: [{ kind: 'debug', source: 'reproduction', run_id: 'run-diagnostic', evidence_id: 'd-actual', facts: { type: 'undefined' } }] }];
+    const dom = renderDom(data);
+    expect(dom.el('diagnoses').hidden).toBe(false);
+    expect(dom.el('diagnoses').textContent).toContain('复现中定位；原失败待确认');
+    expect(dom.el('diagnoses').textContent).toContain('run-diagnostic');
+    expect(dom.el('diagnoses').textContent).toContain('复现中库存投影少了两个记录');
+    expect(dom.el('execution').textContent).toContain('FAIL');
+    dom.el('cases').querySelectorAll('.case-row')[1].click();
+    expect(dom.el('diagnoses').hidden).toBe(true); expect(dom.el('diagnoses').textContent).toBe('');
+    expect(dom.el('execution').textContent).toContain('FAIL');
+  });
+
   it('默认聚焦验收清单，执行明细只在回放视图中出现', () => {
     const dom = renderDom(report());
     expect(dom.el('check-workspace').hidden).toBe(false);
@@ -54,6 +78,14 @@ describe('报告交互合同', () => {
     expect(row.children[2].classList.contains('actual')).toBe(true);
     expect((row.children[2] as HTMLElement).dataset.state).toBe('fail');
     expect(dom.document.querySelector('.technical-links')).toBe(null);
+  });
+  it('汇总报告顶部保留来源报告入口，并拒绝非安全协议', () => {
+    const data = report();
+    data.links = [{ label: '来源报告 s_00000001', url: 'file:///tmp/report.html' }, { label: '坏链接', url: 'javascript:alert(1)' }];
+    const dom = renderDom(data);
+    const links = dom.el('report-links').querySelectorAll('.source-report-link');
+    expect(links.map(link => link.textContent)).toEqual(['来源报告 s_00000001']);
+    expect(links[0]!.getAttribute('href')).toBe('file:///tmp/report.html');
   });
   it('未选择验收行时展示明确引导，选中后才展示证据', () => {
     const dom = renderDom(report());
@@ -111,6 +143,14 @@ describe('报告交互合同', () => {
     expect(incomplete.document.querySelector('#report-footer')).toBe(null);
     expect(incomplete.document.querySelector('#scope-note')).toBe(null);
     expect(incomplete.el('checks').textContent).toContain('未验证');
+  });
+  it('CSP 放行内嵌录像与截图的 data 源，其余保持 none', () => {
+    const { html } = renderDom(report([videoCase()]));
+    const csp = html.match(/Content-Security-Policy" content="([^"]+)"/)![1];
+    expect(csp).toContain('img-src data:');
+    expect(csp).toContain('media-src data:');
+    expect(csp).toContain("default-src 'none'");
+    expect(csp).not.toContain('connect-src');
   });
   it('场景依据保持对应关系，完整范围的空列表显示明确说明', () => {
     const data = acceptanceReport();
@@ -195,6 +235,54 @@ describe('报告交互合同', () => {
     dom.el('flow-replay').click();
     expect(dom.el('replay-case-name').textContent).toBe('库存');
     expect(dom.el('player').textContent).not.toContain('不是视频文件');
+  });
+  it('有录像时用原生播放器，章节跳到真实秒数并高亮', () => {
+    const data = report([videoCase()]);
+    data.cases[0].events.push({ id: 'd1', sequence: 3, type: 'observation', kind: 'debug:paused', status: 'pass', startedAt: 5000, endedAt: 6000 } as never);
+    const dom = renderDom(data);
+    expect(dom.el('flow-replay').disabled).toBe(false);
+    dom.el('flow-replay').click();
+    const video = dom.document.querySelector('video')!;
+    expect(video).not.toBe(null);
+    expect(video.getAttribute('controls')).toBe('');
+    expect(video.getAttribute('playsinline')).toBe('');
+    expect(dom.document.querySelector('#replay-play')).toBe(null);
+    const speed = dom.el('replay-speed');
+    expect(speed.querySelectorAll('option').map(option => option.value)).toEqual(['0.5', '1', '1.5', '2', '3']);
+    expect(speed.value).toBe('1');
+    speed.value = '3'; speed.dispatch('change');
+    expect(video.playbackRate).toBe(3);
+    const chapters = dom.el('replay-chapters').querySelectorAll('.chapter');
+    expect(chapters.map(chapter => chapter.textContent)).toEqual(['01打开 录像通过', '02调试 · 命中断点通过']);
+    chapters[1].click();
+    expect(video.currentTime).toBe(4);
+    expect(chapters[1].getAttribute('aria-current')).toBe('true');
+    expect(dom.el('player').textContent).toContain('录像 1440×900');
+    expect(dom.el('player').textContent).toContain('video/webm;codecs=vp9');
+    expect(dom.el('player').textContent).not.toContain('帧数上限');
+  });
+  it('录像数据不是合法 WebM 时回落到帧回放', () => {
+    const data = report([videoCase()]);
+    data.cases[0].flow!.video!.src = 'data:video/webm;base64,!!!!';
+    data.cases[0].flow!.frames = [1000, 2000, 3000, 4000].map(startedAt => ({ src: PNG, startedAt }));
+    data.cases[0].flow!.truncated = true;
+    const dom = renderDom(data);
+    dom.el('flow-replay').click();
+    expect(dom.document.querySelector('video')).toBe(null);
+    expect(dom.el('replay-play').getAttribute('aria-label')).toBe('播放');
+    const speed = dom.el('replay-speed');
+    speed.value = '2'; speed.dispatch('change');
+    dom.el('replay-play').click();
+    dom.advanceTime(1000);
+    expect(dom.el('replay-time').textContent).toContain('0:02 / 0:03');
+    expect(dom.el('player').textContent).toContain('帧数上限');
+  });
+  it('只有损坏录像且没有帧时回放禁用', () => {
+    const data = report([videoCase()]);
+    data.cases[0].flow!.video!.src = 'not-a-video';
+    data.cases[0].images = [];
+    const dom = renderDom(data);
+    expect(dom.el('flow-replay').disabled).toBe(true);
   });
   it('播放器放大后蒙层关闭会归还播放器并停止播放', () => {
     const dom = renderDom(report());

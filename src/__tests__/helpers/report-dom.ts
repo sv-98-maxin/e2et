@@ -21,6 +21,12 @@ export class ReportElement {
   max = '';
   step = '';
   title = '';
+  currentTime = 0;
+  duration = 0;
+  paused = true;
+  playbackRate = 1;
+  play(): void { this.paused = false; }
+  pause(): void { this.paused = true; }
   private text = '';
   style = { setProperty: (_key: string, _value: string) => {} };
   classList = {

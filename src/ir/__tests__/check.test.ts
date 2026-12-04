@@ -60,6 +60,16 @@ function parsedTrace(events: TraceEvent[]): ParsedTrace {
 }
 
 describe('ir check 全绿', () => {
+  it('debug 事件不能因不是 action 被忽略', () => {
+    const events = baseTrace();
+    events.splice(1, 0,
+      { t: 'debug', id: 'd1', op: 'enable', result: { ok: true } },
+      { t: 'debug', id: 'd2', op: 'disable', result: { ok: true } });
+    const r = checkIr(baseIR(), { trace: parsedTrace(events) });
+    expect(r.passed).toBe(false);
+    expect(r.failures).toContainEqual({ rule: 'SESSION_DEBUGGED', message: '关联 trace 使用过 debug，不可落库；请从普通会话重新录制' });
+  });
+
   it('合法 IR + 匹配 trace → 全部校验通过', () => {
     const r = checkIr(baseIR(), { trace: parsedTrace(baseTrace()) });
     expect(r.passed).toBe(true);

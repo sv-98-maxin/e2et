@@ -47,6 +47,7 @@ export interface SessionEndEvent extends TraceEvent {
   t: 'session_end';
   result: 'pass' | 'fail' | 'blocked' | 'aborted';
   mocked?: boolean;
+  debugged?: boolean;
   asserts?: { total: number; pass: number };
   timeouts?: number;
 }
@@ -241,6 +242,7 @@ export interface ParsedTrace {
   observations: ObservationEvent[];
   /** Phase2：assert/capture 事件按原 trace 顺序（checks 一对一核对用） */
   checkEvents: Array<AssertEvent | CaptureEvent>;
+  debugged?: boolean;
 }
 
 /** 按类型分桶。session_end 缺失视为 aborted（spec 1.2）。 */
@@ -252,7 +254,7 @@ export function parseTrace(events: TraceEvent[]): ParsedTrace {
   for (const ev of events) {
     switch (ev.t) {
       case 'session': out.session = ev as unknown as SessionEvent; break;
-      case 'session_end': out.sessionEnd = ev as unknown as SessionEndEvent; break;
+      case 'session_end': out.sessionEnd = ev as unknown as SessionEndEvent; out.debugged ||= ev.debugged === true; break;
       case 'action': out.actions.push(ev as unknown as ActionEvent); break;
       case 'request': out.requests.push(ev as unknown as RequestEvent); break;
       case 'navigation': out.navigations.push(ev as unknown as NavigationEvent); break;
@@ -261,6 +263,7 @@ export function parseTrace(events: TraceEvent[]): ParsedTrace {
       case 'capture': out.captures.push(ev as unknown as CaptureEvent); out.checkEvents.push(ev as unknown as CaptureEvent); break;
       case 'dialog': out.dialogs.push(ev as unknown as DialogEvent); break;
       case 'mock': out.mocks.push(ev as unknown as MockEvent); break;
+      case 'debug': if (['paused', 'ignored_pause', 'cleanup_pause'].includes(String(ev.op)) || ev.op === 'enable' && (ev.result as { ok?: boolean } | undefined)?.ok === true) out.debugged = true; break;
     }
   }
   return out;

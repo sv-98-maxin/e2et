@@ -22,7 +22,7 @@ export interface CleanupPorts {
   stopOwners(): Promise<boolean>;
   flushTrace(): Promise<void>;
   closePage(): void;
-  summary(): { total: number; pass: number; mocked: boolean };
+  summary(): { total: number; pass: number; mocked: boolean; debugged?: boolean };
   closeServer(): void;
   removeSocket(): Promise<void>;
 }
@@ -170,6 +170,7 @@ export class SessionLifecycle {
         t.unref?.();
       }),
     ]);
+    if (outcome.timedOut) await this.closeBrowserResources(this.browser);
     if (outcome.timedOut || !deferExit) {
       if (this.opts.exitOnStop !== false) process.exit(0);
       else if (!deferExit) this.keepAliveResolve();
@@ -218,7 +219,7 @@ export class SessionLifecycle {
       traceComplete = settled.traceComplete;
       if (traceComplete) {
         try {
-          const extras: SessionEndExtras = { mocked: ports.summary().mocked, asserts: { total: ports.summary().total, pass: ports.summary().pass }, timeouts: settled.timeouts };
+          const extras: SessionEndExtras = { mocked: ports.summary().mocked, debugged: ports.summary().debugged, asserts: { total: ports.summary().total, pass: ports.summary().pass }, timeouts: settled.timeouts };
           writeSessionEnd(this.opts.sessionId, result, extras);
         } catch { traceComplete = false; result = 'aborted'; }
       }

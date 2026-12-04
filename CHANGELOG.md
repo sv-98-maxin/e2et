@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Add managed Chrome debugging for uncaught and caught JavaScript exceptions, asynchronous triggers, pause state, scope/object/source inspection, resume, and deterministic cleanup.
+- Add `report annotate` to attach an Agent's cause, evidence, recommendation, and missing facts to the exact FAIL/BLOCKED case without changing the original result, assertions, events, screenshots, statistics, or source report bytes.
+- Permanently reject IR generation and validation for any session that successfully enabled debugging, including after later cleanup. Formal regression requires a new ordinary Source recording.
+
 ## 0.4.0
 
 - Reduce the public command catalog from 58 to 50 commands. Input modes, selection modes, visibility checks, compilation, verification, and saving now use fewer explicit entrypoints; retired commands are rejected rather than silently aliased.

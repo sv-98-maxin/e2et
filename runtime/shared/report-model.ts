@@ -136,10 +136,19 @@ export interface ReportFlowFrame {
   label?: string;
 }
 
+export interface ReportFlowVideo {
+  src: string;
+  mimeType: string;
+  durationMs: number;
+  width: number;
+  height: number;
+}
+
 export interface ReportFlow {
   startedAt: number;
   endedAt: number;
-  frames: ReportFlowFrame[];
+  frames?: ReportFlowFrame[];
+  video?: ReportFlowVideo;
   truncated?: boolean;
   droppedFrameCount?: number;
 }
@@ -158,6 +167,32 @@ export interface ReportRun {
   browserVersion?: string;
   env: string;
   errors?: Array<{ code?: string; message: string }>;
+}
+
+export interface DiagnosisEvidence {
+  kind: 'event' | 'debug' | 'code';
+  source: 'original' | 'reproduction';
+  run_id: string;
+  event_id?: string;
+  evidence_id?: string;
+  file?: string;
+  line?: number;
+  column?: number;
+  sha256?: string;
+  note?: string;
+  facts?: unknown;
+}
+
+export interface FailureDiagnosis {
+  run_id: string;
+  case_id: string;
+  failure_event_id?: string;
+  status: 'located' | 'insufficient_evidence' | 'not_reproduced' | 'blocked';
+  origin: 'original' | 'reproduction';
+  root_cause?: string;
+  recommendation: string;
+  missing_facts: string[];
+  evidence: DiagnosisEvidence[];
 }
 
 export interface ReportCase {
@@ -183,6 +218,7 @@ export interface ReportCase {
   diagnostic_assertions?: Record<string, unknown>[];
   diagnostic_observations?: Record<string, unknown>[];
   diagnostic_events?: Record<string, unknown>[];
+  failure_diagnoses?: FailureDiagnosis[];
   events?: ReportEvent[];
   images?: ReportImage[];
   flow?: ReportFlow;

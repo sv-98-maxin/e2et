@@ -22,8 +22,7 @@ export const reportClientActions = String.raw`
     renderContext(scope);
     renderSteps({ caseIndex, events: allEvents[caseIndex], allEvents: allEvents[caseIndex] });
     renderChecks(scope);
-    get('flow-replay').disabled = caseImages(caseIndex).length < 2;
-    get('flow-replay').title = caseImages(caseIndex).length < 2 ? '至少需要两帧有效截图，当前用例不能回放' : '只回放当前选中的用例';
+    setReplayGate(caseIndex);
     showReportView('checks');
   }
   function showReportView(view) {
@@ -35,6 +34,12 @@ export const reportClientActions = String.raw`
   const replayCancelRaf = id => typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame(id) : clearTimeout(id);
   let replayTimer, replayPlaying = false, replayFrames = [], replayTimes = [], replayIndex = 0, replayPosition = 0, replaySpeed = 1;
   let replayAnchorWall = 0, replayAnchorTime = 0, replayButton, replayImage, replayRange, replayTime;
+  let replayVideo, replayDurationFix = false;
+  function setReplayGate(caseIndex) {
+    const usable = caseVideo(caseIndex) || caseImages(caseIndex).length >= 2;
+    get('flow-replay').disabled = !usable;
+    get('flow-replay').title = usable ? '只回放当前选中的用例' : '至少需要两帧有效截图，当前用例不能回放';
+  }
   function caseImages(caseIndex) {
     const testCase = data.cases[caseIndex], flow = testCase.flow && Array.isArray(testCase.flow.frames) ? testCase.flow.frames : [];
     if (flow.length >= 2) return flow.filter(imageSafe);
@@ -52,6 +57,7 @@ export const reportClientActions = String.raw`
   function replayFrameAt(value) { let index = 0; while (index < replayTimes.length - 1 && replayTimes[index + 1] <= value) index++; return index; }
   function currentReplayTime() { return replayPlaying ? Math.min(replayDuration(), replayAnchorTime + (replayNow() - replayAnchorWall) * replaySpeed) : replayPosition; }
   function stopReplay(atEnd) {
+    if (replayVideo && typeof replayVideo.pause === 'function') replayVideo.pause();
     if (replayPlaying) replayPosition = atEnd ? replayDuration() : currentReplayTime();
     replayCancelRaf(replayTimer); replayTimer = undefined; replayPlaying = false;
     if (replayButton) setReplayControl(replayButton, atEnd ? 'replay' : 'play');
@@ -65,7 +71,7 @@ export const reportClientActions = String.raw`
     if (replayRange.style) replayRange.style.setProperty('--replay-progress', percent + '%');
     replayTime.textContent = clock(position) + ' / ' + clock(replayDuration());
     const frameTime = replayFrames[index].startedAt;
-    const actions = allEvents[currentCase].filter(event => event.type === 'action' && Number.isFinite(event.startedAt));
+    const actions = allEvents[currentCase].filter(event => isReplayChapter(event) && Number.isFinite(event.startedAt));
     let current;
     actions.forEach(event => { if (event.startedAt <= frameTime) current = event; });
     get('replay-chapters').querySelectorAll('.chapter').forEach(chapter => chapter.setAttribute('aria-current', String(Boolean(current) && chapter.dataset.eventId === current.id)));
@@ -89,11 +95,12 @@ export const reportClientActions = String.raw`
     renderReplayFrame(replayPosition); if (!replayPlaying) setReplayControl(replayButton, replayPosition >= replayDuration() ? 'replay' : 'play');
   }
   function setReplaySpeed(value) {
-    if (replayPlaying) { replayPosition = currentReplayTime(); replayAnchorTime = replayPosition; replayAnchorWall = replayNow(); }
     replaySpeed = Number(value) || 1;
+    if (replayVideo) replayVideo.playbackRate = replaySpeed;
+    if (replayPlaying) { replayPosition = currentReplayTime(); replayAnchorTime = replayPosition; replayAnchorWall = replayNow(); }
   }
   function openReplay() {
-    if (caseImages(currentCase).length < 2) return;
+    if (get('flow-replay').disabled) return;
     stopReplay(); showReportView('replay'); renderReplay();
   }
   function openImageViewer(image, event) {

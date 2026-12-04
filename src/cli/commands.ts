@@ -54,6 +54,10 @@ function actionArgs(kind: string): ArgDef[] {
     && (arg.name !== '--frame' || !['back', 'refresh', 'switch_tab'].includes(kind)));
 }
 
+const DEBUG_SESSION_ARG: ArgDef = { name: '-s', kind: 'string', required: true, description: '会话 id（用过 debug 即不可生成回归 IR）' };
+const DEBUG_PAUSE_ARG: ArgDef = { name: '--pause', kind: 'string', required: true, description: '当前有效的 pause_id；恢复/导航/关闭后失效' };
+const DEBUG_FRAME_ARG: ArgDef = { name: '--call-frame', kind: 'string', required: true, description: '当前暂停返回的栈帧 ref' };
+
 const COMMAND_TABLE: CommandDef[] = [
   {
     name: 'commands',
@@ -526,6 +530,31 @@ const COMMAND_TABLE: CommandDef[] = [
       { name: '--open', kind: 'flag', description: '生成后用系统默认浏览器打开 HTML' },
     ],
   },
+  {
+    name: 'report', subcommand: 'annotate',
+    summary: '把 Agent 诊断附注到实际失败点；生成增强原生报告并保留原 FAIL/BLOCKED 与原始证据',
+    args: [
+      { name: 'report-facts-json', kind: 'string', required: true, description: 'CLI 实际返回的 schema 2 原生事实 JSON；回放使用 facts_json' },
+      { name: '--diagnosis', kind: 'string', required: true, description: '诊断输入 JSON 文件，含实际 run/case/失败事件及可回查的证据引用' },
+    ],
+  },
+  { name: 'debug', subcommand: 'enable', summary: '在自有浏览器主文档启用异常暂停，默认 uncaught；此会话不能落 IR',
+    args: [DEBUG_SESSION_ARG, { name: '--exceptions', kind: 'enum', enum: ['uncaught', 'all'], description: 'uncaught：未处理异常/rejection；all：也暂停被捕获的异常' }] },
+  { name: 'debug', subcommand: 'trigger', summary: '异步启动一次输入/导航并立即返回当前状态；dispatched 只表示输入确认',
+    args: [DEBUG_SESSION_ARG,
+      { name: '--action', kind: 'enum', enum: ['open', 'click', 'press'], required: true, description: '本次诊断触发动作' },
+      { name: '--intent', kind: 'string', required: true, description: '本次触发意图（不能空）' },
+      { name: '--url', kind: 'string', description: '仅 open：http(s) 页面地址' },
+      { name: '--target', kind: 'string', description: '仅 click：显式 locator，不接受历史 [N] 索引' },
+      { name: '--key', kind: 'string', description: '仅 press：现有 page press 支持的按键' }] },
+  { name: 'debug', subcommand: 'state', summary: '读取调试状态；after 相同时事件驱动等待变化，最多 10 秒，断连不取消触发',
+    args: [DEBUG_SESSION_ARG, { name: '--after', kind: 'string', description: '已看到的非负整数 state_version' }] },
+  { name: 'debug', subcommand: 'scopes', summary: '只读暂停帧变量，global/script 仅返回引用，不执行 getter', args: [DEBUG_SESSION_ARG, DEBUG_PAUSE_ARG, DEBUG_FRAME_ARG] },
+  { name: 'debug', subcommand: 'object', summary: '展开当前暂停对象的自身属性，Proxy 明确拒绝',
+    args: [DEBUG_SESSION_ARG, DEBUG_PAUSE_ARG, { name: '--ref', kind: 'string', required: true, description: '当前暂停返回的对象 ref' }] },
+  { name: 'debug', subcommand: 'source', summary: '实际执行源码及原始坐标；上下各 20 行、32KB 上限，不自动加载 source map', args: [DEBUG_SESSION_ARG, DEBUG_PAUSE_ARG, DEBUG_FRAME_ARG] },
+  { name: 'debug', subcommand: 'resume', summary: '恢复当前暂停并使引用失效；不会重新派发原输入', args: [DEBUG_SESSION_ARG, DEBUG_PAUSE_ARG] },
+  { name: 'debug', subcommand: 'disable', summary: '取消未结束操作、解除暂停并清理引用；重复调用安全，IR 禁止标记仍保留', args: [DEBUG_SESSION_ARG] },
   {
     name: 'ir', subcommand: 'build',
     summary: 'trace → 候选 IR v2，输出提炼结果（保留/删除/不可映射动作）供 Host 确认',

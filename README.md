@@ -7,6 +7,7 @@ e2et is a browser-testing CLI for running explicit checks and keeping the eviden
 - Open and operate pages using standard DOM and ARIA locators, with explicit waits.
 - Assert text, fields, URLs, requests/responses, page data, styles, elements, and console output; capture screenshots.
 - Generate native HTML/JSON session reports, or merge existing native session reports.
+- Diagnose JavaScript failures in a managed debugging session, then annotate the exact failed case with grounded evidence.
 - Record real interactions into a trace, build IR (an intermediate test representation), and save and replay local Playwright cases.
 
 [View an interactive report](https://sv-98-maxin.github.io/e2et/report/). This real replay example uses local test fixtures and includes assertion comparisons and screenshot evidence.
@@ -109,6 +110,34 @@ An exit code of 0 or `ok: true` means the command succeeded, **not that the test
 
 A plan is a nonempty JSON array of unique, nonempty group names—not a steps object. Its strings must match `--group` exactly. Report generation reads the session trace and **does not require IR**; open the actual HTML path returned in `data.html`. A PASS only covers the checks you supplied.
 
+## Diagnose a failure and annotate its report
+
+Keep the original Source report (`data.json`) or replay facts report (`data.report.facts_json` or `error.evidence.facts_json`). If the original request, response, Console, and source are enough, annotate them directly. Use a separate debugging session only when runtime values are needed; values from a new reproduction remain reproduction evidence and must not be presented as the original session's state.
+
+```bash
+e2et debug enable -s "$sid" --exceptions uncaught  # "all" also pauses caught exceptions
+e2et debug trigger -s "$sid" --action click --target 'role=button:Load' --intent 'Reproduce the failure'
+e2et debug state -s "$sid"
+e2et debug scopes -s "$sid" --pause "$pause_id" --call-frame "$frame_ref"
+e2et debug source -s "$sid" --pause "$pause_id" --call-frame "$frame_ref"
+e2et debug resume -s "$sid" --pause "$pause_id"
+e2et debug disable -s "$sid"
+```
+
+The initial debug scope supports the main document in a managed or `chrome-profile` browser. A trigger accepts exactly one of `--url`, `--target`, or `--key`; `dispatched` only confirms input dispatch. Use the returned pause, frame, and object references. `complete=false`, redaction, truncation, or a read failure records a missing fact rather than guessing. Source coordinates are from the executed resource and source maps are not loaded automatically.
+
+Write the Agent's conclusion as a diagnosis input bound to the original report's actual run, case, and failed event. Then create the enhanced native report:
+
+```bash
+e2et report annotate "$facts_json" --diagnosis "$diagnosis_json"
+```
+
+The diagnosis states why the test failed, its supporting evidence, and a minimal recommendation or missing fact. `report annotate` attaches it only to that FAIL/BLOCKED case. It preserves the original result, assertions, steps, events, screenshots, run identity, statistics, and original JSON/HTML bytes; the enhanced report is a new output entrypoint.
+
+Once `debug enable` succeeds, the session is permanently ineligible for IR. `ir build` returns `SESSION_DEBUGGED`, and `ir check` rejects its associated trace with the same rule, even after `debug disable`. Re-record a formal regression case in a clean, ordinary Source session.
+
+The debug and annotation contracts are implemented. Real-browser and Agent evaluation gates are still in progress, so this documentation does not claim feature-wide acceptance.
+
 ## Record, save, and replay a case
 
 The quickstart already recorded a Source session. **Only after its stop and report checks pass**, reuse `sid`, `auth_state`, and `json_field` from the same shell:
@@ -168,12 +197,13 @@ e2et commands session start --json
 | `setup`, `doctor`, `auth` | Workspace preparation and browser/identity diagnostics or preparation |
 | `session`, `page` | Session lifecycle, observation, and page operations |
 | `assert`, `capture`, `mock` | Assertions, captured values, and explicitly simulated responses |
-| `report`, `report merge` | Source reports and aggregation of existing native session reports |
+| `report`, `report merge`, `report annotate` | Source reports, native-report aggregation, and evidence-bound failure diagnosis |
+| `debug` | Exception-pause reproduction, source/scope inspection, resume, and cleanup; never IR-eligible |
 | `ir build`, `ir check`, `verify --compile-only` | Trace-to-IR, complete evidence diagnostics, and compilation |
 | `verify [--save [--force]]`, `case list`, `case run` | Replay, optionally save, discover, and rerun cases |
 
 The [Skill](skills/e2et/SKILL.md) and its detailed references are currently in Chinese:
-[Setup and identity](skills/e2et/references/setup-auth.md) · [Page operations](skills/e2et/references/operations.md) · [UI checks](skills/e2et/references/ui-check.md) · [Results and reports](skills/e2et/references/acceptance.md) · [Cases and replay](skills/e2et/references/cases.md).
+[Setup and identity](skills/e2et/references/setup-auth.md) · [Page operations](skills/e2et/references/operations.md) · [UI checks](skills/e2et/references/ui-check.md) · [Results and reports](skills/e2et/references/acceptance.md) · [Failure diagnosis](skills/e2et/references/debugging.md) · [Cases and replay](skills/e2et/references/cases.md).
 
 ## Develop from source
 

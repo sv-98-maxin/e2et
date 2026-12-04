@@ -180,7 +180,7 @@ function commandKey(command) {
   return command.subcommand === undefined || command.subcommand === null ? command.name : `${command.name}/${command.subcommand}`;
 }
 function commandShape(commands) {
-  assert.equal(commands.length, 50, 'Expected 50 actual command definitions');
+  assert.equal(commands.length, 59, 'Expected 59 actual command definitions');
   const keys = commands.map(commandKey);
   assert.equal(new Set(keys).size, keys.length, 'Duplicate command definitions');
   return commands.map(({ name, subcommand, args }) => ({ name, subcommand: subcommand ?? null,
@@ -203,6 +203,10 @@ function assertCommandSurface(commands) {
   const verify = byKey.get('verify');
   assert.equal(verify?.args.some(arg => arg.name === '--save' && arg.kind === 'flag'), true);
   assert.equal(verify?.args.some(arg => arg.name === '--force' && arg.kind === 'flag'), true);
+  for (const sub of ['enable', 'trigger', 'state', 'scopes', 'object', 'source', 'resume', 'disable']) assert(byKey.has('debug/' + sub), 'Missing debug command: ' + sub);
+  assert.deepEqual(byKey.get('debug/enable').args.find(arg => arg.name === '--exceptions')?.enum, ['uncaught', 'all']);
+  assert.deepEqual(byKey.get('debug/trigger').args.find(arg => arg.name === '--action')?.enum, ['open', 'click', 'press']);
+  assert.deepEqual(byKey.get('report/annotate').args.map(arg => arg.name), ['report-facts-json', '--diagnosis']);
   return { retired: ['page type', 'page choose', 'assert visible', 'assert absent', 'land', 'judge'] };
 }
 
@@ -632,7 +636,7 @@ async function main() {
     [file.slice('package/runtime/'.length), sha(archive(file.slice('package/'.length)))]));
   assert.deepEqual(runtimeHashes, archivedRuntime);
   const skillFiles = ['SKILL.md', 'references/setup-auth.md', 'references/operations.md',
-    'references/ui-check.md', 'references/acceptance.md', 'references/cases.md'].sort();
+    'references/ui-check.md', 'references/acceptance.md', 'references/cases.md', 'references/debugging.md'].sort();
   const sourceSkillHashes = manifest(path.join(root, 'skills', 'e2et'));
   assert.deepEqual(Object.keys(sourceSkillHashes).sort(), skillFiles, 'Unexpected Skill manifest');
   const archivedSkill = Object.fromEntries(archiveFiles.filter(file => file.startsWith('package/skills/e2et/')).map(file =>

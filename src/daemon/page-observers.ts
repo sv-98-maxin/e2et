@@ -110,10 +110,10 @@ export class PageObservers {
     return this.consoleStates.has(activeId);
   }
 
-  async consoleSnapshot(frameId?: string): Promise<{ snapshot: ConsoleSnapshot; complete: boolean } | undefined> {
+  async consoleSnapshot(frameId?: string, cached = false): Promise<{ snapshot: ConsoleSnapshot; complete: boolean } | undefined> {
     const state = this.getActiveConsoleState();
     if (!state) return undefined;
-    return this.doConsoleSnapshot(state, frameId);
+    return this.doConsoleSnapshot(state, frameId, cached);
   }
 
   async selectFrameChannel(targetId: string, frameId: string, deadlineMs: number): Promise<FrameChannel> {
@@ -383,7 +383,7 @@ export class PageObservers {
     for (const child of state.children.values()) child.observer.dispose();
   }
 
-  private async doConsoleSnapshot(state: PageConsoleState, frameId?: string): Promise<{ snapshot: ConsoleSnapshot; complete: boolean }> {
+  private async doConsoleSnapshot(state: PageConsoleState, frameId?: string, cached = false): Promise<{ snapshot: ConsoleSnapshot; complete: boolean }> {
     const root = state.observer.snapshot();
     const children = [...state.children.values()].map((c) => c.observer.snapshot());
     const retired = state.retired;
@@ -391,7 +391,7 @@ export class PageObservers {
     for (const snap of [root, ...children, ...retired]) entries.push(...snap.entries);
     entries.sort((a, b) => a.ts - b.ts || a.seq - b.seq);
     let frameComplete = state.pending.size === 0;
-    if (frameComplete) {
+    if (frameComplete && !cached) {
       let tree: { frameTree?: { frame?: { id?: string }; childFrames?: unknown[] } } = {};
       try { tree = await state.page.send<{ frameTree?: { frame?: { id?: string }; childFrames?: unknown[] } }>('Page.getFrameTree'); }
       catch { frameComplete = false; }

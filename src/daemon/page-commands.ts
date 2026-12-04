@@ -151,13 +151,14 @@ export class PageCommands {
         throw e;
       }
     }
-    const snapshot = await observers.consoleSnapshot();
+    const snapshot = await observers.consoleSnapshot(undefined, req.params?.debug_cached === true);
     if (!snapshot) return this.fail(req, 'NOT_READY', 'Console 观察器未就绪');
     const selected = selectConsoleEntries(snapshot.snapshot, { scope: 'session', ...(frameId ? { frameId } : {}) });
     return this.ok(req, {
       active: snapshot.snapshot.active,
       complete: snapshot.complete,
       truncated: snapshot.snapshot.truncated,
+      ...(req.params?.debug_cached === true ? { cached: true } : {}),
       ...(frameId ? { frame_id: frameId } : {}),
       entries: selected.logs,
       incomplete: selected.incomplete,

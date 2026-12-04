@@ -110,6 +110,7 @@ export const reportClientViews = String.raw`
   }
   function renderContext(scope) {
     const testCase = data.cases[scope.caseIndex];
+    renderDiagnoses(testCase);
     get('case-name').textContent = caseName(testCase);
     const result = testCase.result;
     get('case-status').className = 'badge ' + result.toLowerCase();
@@ -348,6 +349,7 @@ export const reportClientViews = String.raw`
     if (event.type === 'action') return actionTitle(event);
     if (event.type === 'assert') return '检查：' + assertionTitle(event);
     if (event.type === 'error') return '执行错误';
+    if (String(event.kind || '').startsWith('debug:')) return '调试 · ' + (debugOpNames[String(event.kind).slice(6)] || String(event.kind).slice(6));
     return '辅助观察 · ' + event.kind;
   }
   function stepMeta(scope, event) {

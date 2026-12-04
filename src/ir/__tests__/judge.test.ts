@@ -55,6 +55,16 @@ function judgeIr(input: unknown) {
   return judge(input, { trace: judgeTrace() });
 }
 
+describe('debug 回归门禁', () => {
+  it('只看终态 pass 不能放过 debug 会话', () => {
+    const events = judgeEvents() as Record<string, unknown>[];
+    events.at(-1)!.debugged = true;
+    const result = judge(happyPathIR(), { trace: parseTrace(events as any) });
+    expect(result.regressible).toBe(false);
+    expect(result.reasons.some(reason => reason.includes('SESSION_DEBUGGED'))).toBe(true);
+  });
+});
+
 function writeProvenanceTrace(events: unknown[], sessionId = 's_j'): string {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'judge-fallback-'));
   homes.push(home);

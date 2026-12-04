@@ -22,11 +22,15 @@ export const reportClientCore = String.raw`
   const duration = event => span(event.startedAt, event.endedAt);
   const time = value => Number.isFinite(value) ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '时间未记录';
   const imageSafe = image => /^data:image\/(png|jpe?g|gif|webp|avif|bmp);base64,[a-z0-9+/=\s]+$/i.test(image.src || '');
+  const videoSafe = video => /^data:video\/webm(?:;codecs=(?:vp9|vp8))?;base64,[a-z0-9+/=\s]+$/i.test((video && video.src) || '');
   const allEvents = data.cases.map(testCase => (testCase.events || []).slice().sort((left, right) => left.sequence - right.sequence));
   const businessTypes = new Set(['action', 'assert', 'error']);
   const isBusiness = event => businessTypes.has(event.type) || ['fail', 'error'].includes(event.status);
   const timelineOf = events => { const business = events.filter(isBusiness); return business.length ? business : events; };
   const actionNames = { open: '打开页面', refresh: '刷新页面', click: '点击', fill: '填写', type: '输入', press: '按键', execute: '执行脚本', hover: '悬停', scroll: '滚动', select: '选择', upload: '上传', wait: '等待', screenshot: '截图' };
+  const debugOpNames = { trigger: '触发调试', paused: '命中断点', resumed: '恢复执行', resume: '恢复执行', enable: '开启调试', disable: '关闭调试' };
+  const replayChapterKinds = new Set(['debug:trigger', 'debug:paused', 'debug:resumed', 'debug:disable']);
+  const isReplayChapter = event => event.type === 'action' || replayChapterKinds.has(event.kind);
   const actionTitle = event => event.intent || actionNames[event.kind] || event.kind;
   const operatorLabels = { contains: '包含', equals: '等于', eq: '等于', ne: '不等于', gt: '大于', lt: '小于', '==': '等于', '!=': '不等于', '>': '大于', '<': '小于', '>=': '不小于', '<=': '不大于', exists: '存在', absent: '不存在', visible: '元素可见' };
   const elementPropertyLabels = { count: '页面元素数量', text: '页面元素文本', 'image.complete': '图片加载状态', 'image.naturalWidth': '图片原始宽度', 'image.naturalHeight': '图片原始高度', overflowX: '横向溢出状态' };
@@ -267,6 +271,16 @@ export const reportClientCore = String.raw`
     }
     const events = allEvents.flat(), assertions = events.filter(event => event.type === 'assert');
     get('counts').textContent = '业务动作 ' + events.filter(event => event.type === 'action').length + ' · 断言 ' + assertions.filter(event => status(event) === 'pass').length + '/' + assertions.length + ' 通过 · 截图 ' + events.filter(event => event.type === 'screenshot').length;
+    const links = Array.isArray(data.links) ? data.links : [], linkRoot = get('report-links');
+    linkRoot.replaceChildren();
+    links.forEach(link => {
+      if (!record(link) || typeof link.label !== 'string' || typeof link.url !== 'string'
+        || !/^(https?:|file:|\.{0,2}\/)/i.test(link.url)) return;
+      const anchor = node('a', 'source-report-link', link.label);
+      anchor.setAttribute('href', link.url); anchor.setAttribute('target', '_blank'); anchor.setAttribute('rel', 'noopener noreferrer');
+      linkRoot.append(anchor);
+    });
+    linkRoot.hidden = !linkRoot.children.length;
     get('boundary').textContent = data.mocked ? 'Mock 已开启 · 不能作为真实后端落库依据' : data.result === 'FAIL' ? '报告未通过，失败步骤与断言保留在目录和检查结果中' : data.result === 'BLOCKED' ? '报告阻断 · 未执行或未绑定项保留在目录和检查结果中' : '';
     get('report-time').textContent = data.cases.map(testCase => testCase.run && testCase.run.startedAt).filter(Number.isFinite).sort((left, right) => left - right).map(time)[0] || '时间未记录';
   }

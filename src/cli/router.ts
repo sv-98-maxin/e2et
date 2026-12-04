@@ -12,6 +12,7 @@ import { handleAssert, handleCapture, handleMock } from './evidence.js';
 import { handleIr } from './ir.js';
 import { handleCase, handleVerify } from './cases.js';
 import { handleReport } from './report.js';
+import { handleDebug } from './debug.js';
 
 // ── dispatch ──
 
@@ -33,6 +34,7 @@ export async function dispatch(argv: string[], deps?: import('./context.js').Rou
     case 'capture': return await handleCapture(d, argv.slice(1));
     case 'mock': return await handleMock(d, argv.slice(1));
     case 'report': return await handleReport(d, argv.slice(1));
+    case 'debug': return await handleDebug(d, argv.slice(1));
     case 'ir': return await handleIr(d, argv.slice(1));
     case 'case': return await handleCase(d, argv.slice(1));
     case 'verify': return await handleVerify(d, argv.slice(1));
@@ -73,6 +75,8 @@ export function cliHelp(): string {
     '  e2et auth import --chrome --url <http(s)-url> [--profile <dir>]  复制并验证 macOS Chrome 完整 profile',
     '  e2et doctor                       只读端点与登录态检查（不启动浏览器）',
     '  e2et ir build -s <id> [--name <name>]   trace → 候选 IR v2（提炼结果供 Host 确认）',
+    '  e2et debug enable|trigger|state|scopes|object|source|resume|disable -s <id>  Agent 异常诊断（debug 会话不落 IR）',
+    '  e2et report annotate <facts-json> --diagnosis <json-file>  把根因与证据写入增强原生报告，原 FAIL/BLOCKED 保留',
     '  e2et ir check <ir-file> [--trace <id>]  对 IR 跑校验',
     '  e2et verify <ir-file> [--compile-only] [--auth <mode>] [--browser <mode>] [--auth-state <file>] [--output <dir>] [--save [--force]]   --compile-only 仅编译；默认完整回放；--save 原子落库',
     '  e2et --version',

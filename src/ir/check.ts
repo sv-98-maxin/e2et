@@ -84,6 +84,7 @@ export function checkIr(input: unknown, opts: CheckOptions = {}): CheckResult {
     }
   }
   if (trace && trace.session?.schema_version !== TRACE_SCHEMA_VERSION) failures.push({ rule: 'trace-version', message: `trace schema_version 必须是 ${TRACE_SCHEMA_VERSION}` });
+  if (trace?.debugged) failures.push({ rule: 'SESSION_DEBUGGED', message: '关联 trace 使用过 debug，不可落库；请从普通会话重新录制' });
   if (!trace) skipped.push('trace-absent: 跳过 report-metadata 报告引用元数据核对');
 
   const reqByNav = new Map<string, RequestEvent[]>();

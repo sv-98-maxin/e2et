@@ -20,17 +20,28 @@ export function displayData(data: ReportData): ReportData {
     ...safeFields(data, ['title', 'url', 'summary', 'findings', 'links']),
     cases: data.cases.map(testCase => ({
       ...safeFields(testCase, ['name', 'summary', 'url', 'findings', 'backendInfo', 'uiChecks', 'fixes', 'recording',
-        'diagnostic_assertions', 'diagnostic_observations', 'diagnostic_events']),
+        'diagnostic_assertions', 'diagnostic_observations', 'diagnostic_events', 'failure_diagnoses']),
       steps: testCase.steps.map(step => displayStep(step, data.report_schema_version === 2 && Boolean(testCase.images))),
       appendix: testCase.appendix?.map(step => displayStep(step, data.report_schema_version === 2 && Boolean(testCase.images))),
       flow: testCase.flow && {
         startedAt: testCase.flow.startedAt,
         endedAt: testCase.flow.endedAt,
-        frames: testCase.flow.frames.map(frame => ({
-          src: frame.src,
-          startedAt: frame.startedAt,
-          ...(frame.label ? { label: frame.label } : {}),
-        })),
+        ...(testCase.flow.video ? {
+          video: {
+            src: testCase.flow.video.src,
+            mimeType: testCase.flow.video.mimeType,
+            durationMs: testCase.flow.video.durationMs,
+            width: testCase.flow.video.width,
+            height: testCase.flow.video.height,
+          },
+        } : {}),
+        ...(testCase.flow.frames ? {
+          frames: testCase.flow.frames.map(frame => ({
+            src: frame.src,
+            startedAt: frame.startedAt,
+            ...(frame.label ? { label: frame.label } : {}),
+          })),
+        } : {}),
         ...(testCase.flow.truncated ? { truncated: true, ...(testCase.flow.droppedFrameCount != null ? { droppedFrameCount: testCase.flow.droppedFrameCount } : {}) } : {}),
       },
       events: testCase.events?.map(event => {

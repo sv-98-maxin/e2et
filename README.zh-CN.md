@@ -7,6 +7,7 @@ e2et 是用于执行明确检查并保留证据的浏览器测试 CLI。可以�
 - 使用标准 DOM 与 ARIA 定位器打开、操作页面，并显式等待完成条件。
 - 断言文本、字段、URL、请求与响应、页面数据、样式、元素和 Console 日志，保存截图。
 - 生成原生 HTML/JSON 会话报告，或汇总已有原生会话报告。
+- 在受管调试会话中诊断 JavaScript 失败，再把有依据的原因附注到准确失败案例。
 - 将真实交互录制为 trace，构建 IR（测试的中间表示），保存并回放本地 Playwright 用例。
 
 [在线预览测试报告](https://sv-98-maxin.github.io/e2et/report/)：这是一份本地测试夹具的真实回放报告，可以直接查看断言对照和截图证据。
@@ -109,6 +110,34 @@ node -e 'console.log(JSON.parse(require("node:fs").readFileSync(process.argv[1],
 
 plan 必须是非空 JSON 字符串数组，group 名非空且不重复，不是 steps 对象；名称须与 `--group` 完全一致。报告直接读取会话 trace，**不需要 IR**；打开 `data.html` 返回的真实 HTML 路径。PASS 只证明本次输入的检查范围。
 
+## 诊断失败并附注报告
+
+保留原 Source 报告（`data.json`）或回放事实报告（`data.report.facts_json` 或 `error.evidence.facts_json`）。原请求、响应、Console 与源码已足够时直接附注；只有需要运行时变量时才创建独立调试会话。新会话取得的值只能作为复现证据，不能冒充原会话现场。
+
+```bash
+e2et debug enable -s "$sid" --exceptions uncaught  # all 也暂停被捕获的异常
+e2et debug trigger -s "$sid" --action click --target 'role=button:加载' --intent '复现失败'
+e2et debug state -s "$sid"
+e2et debug scopes -s "$sid" --pause "$pause_id" --call-frame "$frame_ref"
+e2et debug source -s "$sid" --pause "$pause_id" --call-frame "$frame_ref"
+e2et debug resume -s "$sid" --pause "$pause_id"
+e2et debug disable -s "$sid"
+```
+
+首版调试绑定 `managed` 或 `chrome-profile` 自有浏览器的主文档。trigger 的 `--url`、`--target`、`--key` 三选一；`dispatched` 只表示输入已派发。后续使用返回的 pause、frame 与 object 引用。`complete=false`、脱敏、截断或读取失败都表示事实有缺口，不能补猜。源码坐标来自实际执行资源，CLI 不自动加载 source map。
+
+把 Agent 的结论写成诊断输入，绑定原报告实际存在的 run、case 与失败事件，再生成增强原生报告：
+
+```bash
+e2et report annotate "$facts_json" --diagnosis "$diagnosis_json"
+```
+
+诊断说明测试为什么失败、有哪些可回查证据，以及最小修复建议或缺失事实。`report annotate` 只挂到对应 FAIL/BLOCKED 案例；原结果、断言、步骤、事件、截图、run 身份、统计与原始 JSON/HTML 字节保持不变，增强报告写入新的输出入口。
+
+`debug enable` 一旦成功，该会话就永久不能落 IR。`ir build` 返回 `SESSION_DEBUGGED`，`ir check` 也会拒绝其关联 trace；即使后来 `debug disable` 也不能洗白。正式回归必须从干净的普通 Source 会话重新录制。
+
+调试与附注合同已经实现；真实浏览器和 Agent eval 门禁仍在进行，本文不宣称功能整体验收通过。
+
 ## 录制、保存与回放用例
 
 快速开始已录制一个 Source 会话。**只有 stop 与报告均满足通过条件后**，才在同一 shell 中复用 `sid`、`auth_state` 与 `json_field`：
@@ -168,12 +197,13 @@ e2et commands session start --json
 | `setup`、`doctor`、`auth` | 准备 workspace，诊断或准备浏览器与身份 |
 | `session`、`page` | 会话生命周期、页面观察与操作 |
 | `assert`、`capture`、`mock` | 正式断言、取值与显式模拟响应 |
-| `report`、`report merge` | Source 报告与已有原生会话报告汇总 |
+| `report`、`report merge`、`report annotate` | Source 报告、原生报告汇总与有证据约束的失败诊断 |
+| `debug` | 异常暂停复现、源码/作用域检查、恢复与清理；永不可落 IR |
 | `ir build`、`ir check`、`verify --compile-only` | trace 转 IR、完整证据诊断与编译 |
 | `verify [--save [--force]]`、`case list`、`case run` | 回放、按需保存、发现与运行用例 |
 
 [Skill](skills/e2et/SKILL.md) 及详细参考文档当前为中文：
-[入口与身份](skills/e2et/references/setup-auth.md) · [页面操作](skills/e2et/references/operations.md) · [UI 检查](skills/e2et/references/ui-check.md) · [结果与报告](skills/e2et/references/acceptance.md) · [用例与回放](skills/e2et/references/cases.md)。
+[入口与身份](skills/e2et/references/setup-auth.md) · [页面操作](skills/e2et/references/operations.md) · [UI 检查](skills/e2et/references/ui-check.md) · [结果与报告](skills/e2et/references/acceptance.md) · [失败诊断](skills/e2et/references/debugging.md) · [用例与回放](skills/e2et/references/cases.md)。
 
 ## 从源码开发
 

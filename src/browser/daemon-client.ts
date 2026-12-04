@@ -7,6 +7,7 @@
 import { WebSocket } from 'ws';
 import type { AuthMode } from '../auth-resolve.js';
 import { requestContext } from '../request-context.js';
+import { TOOL_SOURCE_URL } from './debugger.js';
 
 export type TransportKind = 'native-cdp' | 'managed';
 export type BrowserMode = 'auto' | 'existing' | 'chrome' | 'managed';
@@ -221,11 +222,13 @@ export class CdpSession {
     const ctx = requestContext.getStore();
     // 清理命令必须在取消后仍然发出，否则 override 会残留在页面上。
     const cleanup = inputCleanup || method === 'Runtime.releaseObject' || method === 'Runtime.releaseObjectGroup'
+      || method === 'Debugger.resume' || method === 'Debugger.disable'
       || method === 'Emulation.clearDeviceMetricsOverride'
       || (method === 'Page.handleJavaScriptDialog' && params.accept === false);
     if (!cleanup && ctx?.signal.aborted) return Promise.reject(ctx.signal.reason);
     if (this.closed) return Promise.reject(new Error('CDP 会话已关闭'));
-    const remaining = deadlineMs === undefined ? CDP_TIMEOUT_MS : Math.min(CDP_TIMEOUT_MS, deadlineMs - Date.now());
+    const deadline = deadlineMs ?? (cleanup ? ctx?.cleanupDeadlineMs : undefined);
+    const remaining = deadline === undefined ? CDP_TIMEOUT_MS : Math.min(CDP_TIMEOUT_MS, deadline - Date.now());
     if (remaining <= 0) return Promise.reject(new Error(`CDP ${method} 预算耗尽`));
     const id = this.nextId++;
     const key = this.pendingKey(id, sessionId);
@@ -267,6 +270,10 @@ export class CdpSession {
         pending?.reject(error);
       };
       try {
+        if (ctx?.debuggerTools && (method === 'Runtime.evaluate' || method === 'Runtime.callFunctionOn')) {
+          const field = method === 'Runtime.evaluate' ? 'expression' : 'functionDeclaration';
+          params = { ...params, [field]: String(params[field]) + '\n//# sourceURL=' + TOOL_SOURCE_URL + '\n' };
+        }
         const payload = JSON.stringify({ id, method, params, ...(sessionId === undefined ? {} : { sessionId }) });
         if (!cleanup) {
           ctx?.signal.throwIfAborted();
@@ -332,8 +339,9 @@ export class CdpSession {
     };
   }
 
-  onClose(cb: () => void): void {
+  onClose(cb: () => void): () => void {
     this.ws.on('close', cb);
+    return () => { this.ws.off('close', cb); };
   }
 
   takeEvents(methodPrefix?: string): CdpEvent[] {
@@ -362,10 +370,11 @@ export class CdpSession {
             return (method: string, handler: (params: any) => void): (() => void) =>
               root.onScoped(sessionId, method, handler);
           case 'onClose':
-            return (cb: () => void): void => {
+            return (cb: () => void): (() => void) => {
               const set = root.childCloseListeners.get(sessionId) ?? new Set<() => void>();
               set.add(cb);
               root.childCloseListeners.set(sessionId, set);
+              return () => { set.delete(cb); if (!set.size) root.childCloseListeners.delete(sessionId); };
             };
           case 'takeEvents':
             return (prefix?: string): CdpEvent[] => {

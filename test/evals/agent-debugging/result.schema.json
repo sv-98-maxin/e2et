@@ -1,0 +1,50 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["status", "original_run_id", "case_id", "failure_event_id", "root_cause", "cause_claim", "location", "evidence_ids", "variables", "recommendation", "missing_facts", "report_json", "report_html"],
+  "properties": {
+    "status": { "type": "string", "enum": ["located", "not_reproduced", "insufficient_evidence", "blocked"] },
+    "original_run_id": { "type": "string" },
+    "case_id": { "type": "string" },
+    "failure_event_id": { "type": ["string", "null"] },
+    "root_cause": { "type": ["string", "null"] },
+    "cause_claim": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "expected_path", "response_path", "read_path"],
+      "properties": {
+        "kind": { "type": "string", "enum": ["response_contract_mismatch", "frontend_projection_error", "async_state_invalidated", "caught_capacity_error", "filter_parameter_missing", "unknown"] },
+        "expected_path": { "type": ["string", "null"] },
+        "response_path": { "type": ["string", "null"] },
+        "read_path": { "type": ["string", "null"] }
+      }
+    },
+    "location": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["source", "file_or_url", "line", "column", "evidence_id"],
+      "properties": {
+        "source": { "type": "string", "enum": ["code", "executed"] },
+        "file_or_url": { "type": "string" },
+        "line": { "type": "integer", "minimum": 0 },
+        "column": { "type": "integer", "minimum": 0 },
+        "evidence_id": { "type": ["string", "null"] }
+      }
+    },
+    "evidence_ids": { "type": "array", "items": { "type": "string" } },
+    "variables": {
+      "type": "array",
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["path", "type", "value", "run_id", "pause_id", "call_frame", "evidence_id"],
+        "properties": {
+          "path": { "type": "string" }, "type": { "type": "string" }, "value": { "type": ["string", "null"] }, "run_id": { "type": "string" },
+          "pause_id": { "type": "string" }, "call_frame": { "type": "string" }, "evidence_id": { "type": "string" }
+        }
+      }
+    },
+    "recommendation": { "type": "string" },
+    "missing_facts": { "type": "array", "items": { "type": "string" } },
+    "report_json": { "type": "string" },
+    "report_html": { "type": "string" }
+  }
+}

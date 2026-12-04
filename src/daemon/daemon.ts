@@ -29,6 +29,7 @@ import { encodeLine, parseLine, type DaemonRequest, type DaemonResponse, type Da
 import { readPackageVersion } from '../package-version.js';
 import { requestContext, releaseRequestInputs } from '../request-context.js';
 import { AcceptanceInputError, readAcceptanceSnapshot } from '../report/acceptance.js';
+import { DebugSession } from './debug-session.js';
 
 export interface DaemonOptions {
   env: string;
@@ -50,6 +51,7 @@ interface DaemonRuntime {
   readonly targets: TargetCoordinator;
   readonly flow: FlowRecorder;
   readonly pageCommands: PageCommands;
+  readonly debug: DebugSession;
 }
 
 export async function runDaemon(sessionId: string, opts: DaemonOptions): Promise<void> {
@@ -99,7 +101,7 @@ export async function runDaemon(sessionId: string, opts: DaemonOptions): Promise
   const runtime = assembleOwners(sessionId, bo.tabId, bo.session, {
     snapshot: snap,
     onAbort: () => { void lifecycle.stop('aborted', 10_000, false); },
-  });
+  }, bo.browserSource ?? '');
   let server: net.Server | null = null;
   cleanupPorts = buildCleanupPorts(opts, bo, runtime, () => server);
   const initState = await initializePageAndNetwork(sessionId, bo, runtime, snap, lifecycle);
@@ -108,9 +110,23 @@ export async function runDaemon(sessionId: string, opts: DaemonOptions): Promise
     if (initState === 'failed') throw new Error('网络监听初始化失败');
     return;
   }
+  try {
+    await runtime.flow.prepare({
+      endpoint: bo.endpoint,
+      ...(bo.browserContextId ? { browserContextId: bo.browserContextId } : {}),
+      ...(bo.owner ? { browserOwner: bo.owner } : {}),
+    });
+  } catch (error) {
+    const message = `流程视频初始化失败: ${redactText((error as Error).message)}`;
+    writeMeta({ ...(readMeta(sessionId) ?? ({} as SessionMeta)), error: message });
+    await lifecycle.stop('aborted', 10_000, true);
+    if (opts.exitOnStop !== false) process.exit(1);
+    return;
+  }
   await armTargetsOrDegrade(sessionId, bo, runtime, lifecycle, snap);
   if (snap().stopped) { await lifecycle.waitStopped(); return; }
 
+  let ordinaryRequests = 0;
   server = net.createServer((socket) => {
     let buf = '';
     const inFlight = new Map<number, AbortController>();
@@ -149,9 +165,19 @@ export async function runDaemon(sessionId: string, opts: DaemonOptions): Promise
             }
             return lifecycle.stop('pass', 10_000, true).then((result) => ({ id: r.id, ok: true, data: { session_id: sessionId, result } }));
           }
-          if (r.method.startsWith('page.')) return runtime.pageCommands.handle(r, onWaitStarted);
+          if (r.method.startsWith('debug.')) {
+            if (r.method === 'debug.enable' && ordinaryRequests > 0) return Promise.resolve({ id: r.id, ok: false, error: { code: 'BUSY', message: '普通页面读取或操作尚未结束，暂不能启用调试' } });
+            return runtime.debug.handle(r);
+          }
+          if (runtime.debug.enabled() && /^(page|assert|capture|mock)\./.test(r.method)) {
+            if (r.method === 'page.console' && !r.params?.frame) return runtime.pageCommands.handle({ ...r, params: { ...r.params, debug_cached: true } }, onWaitStarted);
+            return Promise.resolve({ id: r.id, ok: false, error: { code: 'DEBUG_ACTIVE', message: '调试启用期间用 debug trigger 发动作；普通观察/断言需先 debug disable' } });
+          }
+          if (r.method.startsWith('page.')) {
+            ordinaryRequests++; return runtime.pageCommands.handle(r, onWaitStarted).finally(() => { ordinaryRequests--; });
+          }
           if (r.method.startsWith('assert.') || r.method.startsWith('capture.') || r.method.startsWith('mock.')) {
-            return runtime.evidence.handle(r);
+            ordinaryRequests++; return runtime.evidence.handle(r).finally(() => { ordinaryRequests--; });
           }
           return Promise.resolve({ id: r.id, ok: false, error: { code: 'UNKNOWN_METHOD', message: '未知方法: ' + r.method } });
         };
@@ -298,6 +324,7 @@ async function publishSessionFacts(
 function assembleOwners(
   sessionId: string, sourceTabId: string, sourceSession: CdpSession,
   lifecyclePorts: { snapshot: () => { state: 'starting' | 'running' | 'stopping'; stopped: boolean }; onAbort: () => void },
+  browserSource: string,
 ): DaemonRuntime {
   const holders: { trace: NetworkTrace | null; observers: PageObservers | null } = { trace: null, observers: null };
   const trace = new NetworkTrace(sessionId, sourceSession, sourceTabId);
@@ -344,7 +371,9 @@ function assembleOwners(
     lifecycleSnapshot: lifecyclePorts.snapshot, runner, flow,
     trace: (event) => { try { appendTraceEvent(sessionId, event); } catch { /* trace 已结束 */ } },
   });
-  return { page, observers, networkTrace: trace, values, runner, evidence, targets, flow, pageCommands };
+  const debug = new DebugSession({ sessionId, page, browserSource, actionActive: () => trace.isActionActive(),
+    trace: event => appendTraceEvent(sessionId, event) });
+  return { page, observers, networkTrace: trace, values, runner, evidence, targets, flow, pageCommands, debug };
 }
 
 /** 有限清理端口（owner stop/dispose/summary + trace flush + server/socket）。 */
@@ -354,7 +383,8 @@ function buildCleanupPorts(
   return {
     stopOwners: async () => {
       let ok = true;
-      await runtime.flow.stop();
+      try { ok = await runtime.debug.disable(); } catch { ok = false; }
+      try { await runtime.flow.stop(); } catch (error) { ok = false; console.error('[flow] stop 失败:', redactText((error as Error).message)); }
       runtime.runner.clearDialogHandlers();
       try { await runtime.page.clearHover(); } catch { ok = false; }
       await runtime.evidence.dispose();
@@ -364,7 +394,7 @@ function buildCleanupPorts(
     },
     flushTrace: async () => { await runtime.networkTrace.flush(); },
     closePage: () => { try { (runtime.page.activeCdp() ?? bo.session).close(); } catch { /* 已关闭 */ } },
-    summary: () => ({ ...runtime.evidence.summary(), mocked: runtime.evidence.hasMocked() }),
+    summary: () => ({ ...runtime.evidence.summary(), mocked: runtime.evidence.hasMocked(), debugged: runtime.debug.hasDebugged() }),
     closeServer: () => { try { server()?.close(); } catch { /* ignore */ } },
     removeSocket: async () => { try { await fs.promises.unlink(opts.socketPath); } catch { /* ignore */ } },
   };

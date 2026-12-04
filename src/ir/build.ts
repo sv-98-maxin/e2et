@@ -398,6 +398,7 @@ export async function buildIr(sessionId: string, opts: BuildOptions = {}): Promi
     return { ok: false, error: { code: 'TRACE_NOT_FOUND', message: `会话 trace 不存在: ${sessionId}`, hint: 'trace 仅存本地 7 天，可能已过期或会话未在本机' } };
   }
   const trace = parseTrace(events);
+  if (trace.debugged) return { ok: false, error: { code: 'SESSION_DEBUGGED', message: '会话使用过 debug，不可落库；请从普通会话重新录制' } };
 
   // P4：provenance 真实来源校验——只消费 session 事件已记录的字段；
   // 缺失/非法组合在生成 provenance 前拒绝（不补 unknown/default，不读本机状态文件猜来源）

@@ -129,7 +129,7 @@ describe('router 信封与退出码', () => {
     const full = capture();
     expect(await dispatch(['commands', '--json'], full.deps)).toBe(0);
     const all = envelope(full.stdout).data.commands as CommandDef[];
-    expect(all).toHaveLength(50);
+    expect(all).toHaveLength(59);
 
     const group = capture();
     expect(await dispatch(['commands', 'page', '--json'], group.deps)).toBe(0);
