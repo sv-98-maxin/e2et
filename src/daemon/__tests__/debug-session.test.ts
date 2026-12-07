@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DebugSession } from '../debug-session.js';
-import type { CdpSession } from '../../browser/daemon-client.js';
-import type { PageContext } from '../page-context.js';
+import { CdpSession } from '../../browser/daemon-client.js';
+import { PageContext } from '../page-context.js';
 import { TOOL_SOURCE_URL, type DebugPaused, type DebugScript } from '../../browser/debugger.js';
 import { requestContext } from '../../request-context.js';
 import * as fs from 'node:fs';
@@ -373,24 +373,51 @@ describe('异步触发、取消和有限预算', () => {
   });
 });
 
-it('daemon 在输入释放失败并 disable 后继续拒绝普通动作，stop aborted 且回收自有资源', async () => {
+it.each([
+  { cleanupFailed: true, sourceClosed: false },
+  { cleanupFailed: true, sourceClosed: true },
+  { cleanupFailed: false, sourceClosed: true },
+])('daemon 输入释放失败=$cleanupFailed、source关闭=$sourceClosed：普通动作门禁与 stop 回收', async ({ cleanupFailed, sourceClosed }) => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'debug-owner-')), previous = process.env.E2ET_HOME;
   process.env.E2ET_HOME = home;
   const sessionId = 's_debug_cleanup', socket = resolveSocketPath(sessionId), profile = path.join(home, 'owned-profile');
   fs.mkdirSync(profile);
   const closed = vi.fn(), release = vi.fn(async () => { throw new Error('synthetic keyUp failure'); });
   class DaemonCdp extends DebugCdp {
+    closeCalled = false;
+    constructor(private readonly url: string) { super(); }
     override async send(method: string, params: any = {}): Promise<any> {
-      if (/^(Page.enable|Page.addScriptToEvaluateOnNewDocument|Network.enable|Runtime.enable|Target.setAutoAttach|Target.setDiscoverTargets)$/.test(method)) return {};
+      if (/^(Page.enable|Page.addScriptToEvaluateOnNewDocument|Network.enable|Runtime.enable|Log.enable|Target.setAutoAttach|Target.setDiscoverTargets|Accessibility.enable|DOM.scrollIntoViewIfNeeded|Runtime.releaseObjectGroup)$/.test(method)) return {};
       if (method === 'Runtime.evaluate') return { result: { type: 'undefined' } };
+      if (method === 'Accessibility.getFullAXTree') return { nodes: [{ nodeId: 'load', role: { value: 'button' }, name: { value: 'load' }, backendDOMNodeId: 1, ignored: false }] };
+      if (method === 'DOM.resolveNode') return { object: { objectId: 'load-node' } };
+      if (method === 'Runtime.callFunctionOn') return { result: params.returnByValue === false ? { type: 'function', objectId: 'visibility' }
+        : { value: String(params.functionDeclaration).includes('return this(element)') ? { connected: true, visible: true } : null } };
+      if (method === 'DOM.getDocument') return { root: { nodeId: 1 } };
+      if (method === 'DOM.querySelectorAll') return { nodeIds: [1] };
+      if (method === 'DOM.describeNode') return { node: { backendNodeId: 1, nodeName: 'BUTTON' } };
+      if (method === 'DOM.getContentQuads') return { quads: [[10, 10, 20, 10, 20, 20, 10, 20]] };
+      if (method === 'Page.getLayoutMetrics') return { cssVisualViewport: { pageX: 0, pageY: 0 } };
+      if (method === 'DOM.getNodeForLocation') return { backendNodeId: 1 };
+      if (method === 'Input.dispatchMouseEvent') { this.calls.push({ method, params }); return {}; }
       return super.send(method, params);
     }
-    async evaluate(expression: string): Promise<any> { return expression.includes('window.innerWidth') ? { width: 1280, height: 720, deviceScaleFactor: 1 } : 0; }
-    close(): void { closed(); this.emit('close'); }
+    async evaluate(expression: string): Promise<any> {
+      if (expression.includes('window.innerWidth')) return { width: 1280, height: 720, deviceScaleFactor: 1 };
+      if (expression.includes('document.title')) return { url: this.url, title: 'load' };
+      if (expression.includes('location.href')) return this.url;
+      if (expression.includes('readyState')) return 'complete';
+      if (expression.includes("querySelectorAll('iframe')")) return [];
+      return 0;
+    }
+    close(): void { this.closeCalled = true; closed(); this.emit('close'); }
   }
-  const cdp = new DaemonCdp();
+  const cdp = new DaemonCdp('http://example.test/source'), popup = new DaemonCdp('http://example.test/popup');
+  const ownerEvents = new DebugCdp();
   const owner = { send: vi.fn(async (method: string) => method === 'Target.getTargets' ? { targetInfos: [] } : {}),
-    addEventListener: () => () => {}, onClose: () => () => {}, close: vi.fn() };
+    addEventListener: ownerEvents.on.bind(ownerEvents), onClose: () => () => {}, close: vi.fn() };
+  const connect = vi.spyOn(CdpSession, 'connect').mockResolvedValue(popup as unknown as CdpSession);
+  const ready = vi.spyOn(PageContext.prototype, 'markReady'), switched = vi.spyOn(PageContext.prototype, 'setActivePageWs');
   const done = runDaemon(sessionId, { env: 'pre', socketPath: socket, exitOnStop: false,
     browserBootstrap: async () => ({ tabId: 'tab', session: cdp as unknown as CdpSession, endpoint: 'http://127.0.0.1:0',
       browserSource: 'managed', authSource: 'imported', browserContextId: 'owned-context', browserUserDataDir: profile, owner: owner as unknown as CdpLowSession }) });
@@ -399,21 +426,64 @@ it('daemon 在输入释放失败并 disable 后继续拒绝普通动作，stop a
   try {
     await vi.waitFor(async () => { expect(await DaemonClient.ping(socket, 100)).toBe(true); }, { timeout: 3000, interval: 20 });
     client = await DaemonClient.connect(socket);
+    await client.request('page.press', { key: 'Escape', intent: '正常会话按键' });
+    await client.request('page.click', { target: 'css=#load', intent: '正常会话点击' });
+    expect(cdp.calls.filter(call => call.method.startsWith('Input.'))).toHaveLength(4);
+    ownerEvents.emit('Target.attachedToTarget', { targetInfo: { targetId: 'popup', type: 'page', openerId: 'tab', browserContextId: 'owned-context' }, sessionId: 'popup-child', waitingForDebugger: true });
+    await vi.waitFor(() => { expect(ready).toHaveBeenCalledWith('popup'); });
+    expect(connect).toHaveBeenCalledWith('popup', 'http://127.0.0.1:0');
+    await client.request('page.console');
     await client.request('debug.enable');
-    cdp.hook = method => method === 'Input.dispatchKeyEvent' ? (async () => {
+    const sourceSend = vi.spyOn(cdp, 'send'), sourceCalls = sourceSend.mock.calls.length;
+    expect(await client.request('page.console')).toMatchObject({ cached: true });
+    expect(sourceSend).toHaveBeenCalledTimes(sourceCalls);
+    if (cleanupFailed) cdp.hook = method => method === 'Input.dispatchKeyEvent' ? (async () => {
       requestContext.getStore()!.inputCleanups.set(cdp, new Map([['pressed', release]]));
       throw new Error('synthetic down ACK failure');
     })() : undefined;
     await client.request('debug.trigger', { action: 'press', key: 'Escape', intent: '首次输入' });
-    await vi.waitFor(async () => { expect((await client!.request('debug.state') as any).operation.input_cleanup_complete).toBe(false); });
-    for (let i = 0; i < 2; i++) expect.soft(await client.request('debug.disable')).toMatchObject({ cleanup_complete: false });
-    const inputs = cdp.calls.filter(call => call.method.startsWith('Input.')).length;
-    await expect.soft(client.request('page.state')).rejects.toMatchObject({ code: 'DEBUG_ACTIVE' });
-    await expect.soft(client.request('page.press', { key: 'Escape', intent: '禁止普通输入' })).rejects.toMatchObject({ code: 'DEBUG_ACTIVE' });
-    expect.soft(cdp.calls.filter(call => call.method.startsWith('Input.'))).toHaveLength(inputs);
-    expect.soft(await client.request('stop')).toMatchObject({ result: 'aborted' });
+    await vi.waitFor(async () => {
+      const operation = (await client!.request('debug.state') as any).operation;
+      expect(operation).toMatchObject(cleanupFailed ? { input_cleanup_complete: false } : { status: 'dispatched' });
+    });
+    cdp.hook = undefined;
+    if (sourceClosed) {
+      cdp.close();
+      await vi.waitFor(async () => { expect(await client!.request('debug.state')).toMatchObject({ state: 'closed' }); });
+      expect(switched).toHaveBeenLastCalledWith('popup');
+      expect(await client.request('debug.state')).not.toHaveProperty('target_id');
+      expect(popup.closeCalled).toBe(false);
+    }
+    for (let i = 0; i < 2; i++) expect.soft(await client.request('debug.disable')).toMatchObject({ cleanup_complete: !cleanupFailed });
+    const active = sourceClosed ? popup : cdp, activeSend = vi.spyOn(active, 'send');
+    const inputs = active.calls.filter(call => call.method.startsWith('Input.')).length;
+    if (cleanupFailed) {
+      expect(await client.request('debug.state')).toMatchObject({ complete: false, operation: { input_cleanup_complete: false } });
+      await expect.soft(client.request('debug.enable')).rejects.toMatchObject({ code: 'BUSY' });
+      const calls = activeSend.mock.calls.length;
+      const requests: Array<[string, Record<string, unknown>]> = [
+        ['page.state', {}], ['page.press', { key: 'Escape', intent: '禁止普通输入' }],
+        ['page.click', { target: 'css=#load', intent: '禁止普通点击' }], ['assert.visible', { target: 'css=#load' }],
+        ['capture.element', { target: 'css=#load', as: 'load' }], ['mock.clear', {}],
+      ];
+      for (const [method, params] of requests) {
+        const response = await client.request(method, params).then(data => ({ ok: true, data }), error => ({ ok: false, error }));
+        expect.soft(response, method).toMatchObject({ ok: false, error: { code: 'DEBUG_ACTIVE' } });
+      }
+      expect.soft(active.calls.filter(call => call.method.startsWith('Input.'))).toHaveLength(inputs);
+      expect.soft(await client.request('page.console')).toMatchObject({ cached: true });
+      expect.soft(activeSend).toHaveBeenCalledTimes(calls);
+    } else {
+      await client.request('page.press', { key: 'Escape', intent: '正常 source 关闭后按键' });
+      await client.request('page.click', { target: 'css=#load', intent: '正常 source 关闭后点击' });
+      expect(active.calls.filter(call => call.method.startsWith('Input.'))).toHaveLength(inputs + 4);
+    }
+    const result = cleanupFailed ? 'aborted' : 'blocked';
+    expect.soft(await client.request('stop')).toMatchObject({ result });
     await done;
-    expect(readMeta(sessionId)?.session_end?.result).toBe('aborted');
+    expect(readMeta(sessionId)?.session_end?.result).toBe(result);
+    expect(release).toHaveBeenCalledTimes(cleanupFailed ? 1 : 0);
+    expect(popup.closeCalled).toBe(true);
     expect(closed).toHaveBeenCalled(); expect(owner.close).toHaveBeenCalled();
     expect(owner.send).toHaveBeenCalledWith('Target.disposeBrowserContext', { browserContextId: 'owned-context' });
     expect(fs.existsSync(profile)).toBe(false); expect(fs.existsSync(socket)).toBe(false);
@@ -422,6 +492,7 @@ it('daemon 在输入释放失败并 disable 后继续拒绝普通动作，stop a
     client ??= await DaemonClient.connect(socket).catch(() => undefined);
     await client?.request('stop').catch(() => {}); client?.close();
     await done.catch(() => {});
+    connect.mockRestore(); ready.mockRestore(); switched.mockRestore();
     if (previous === undefined) delete process.env.E2ET_HOME; else process.env.E2ET_HOME = previous;
     fs.rmSync(home, { recursive: true, force: true });
   }

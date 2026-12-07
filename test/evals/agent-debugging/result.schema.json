@@ -12,7 +12,7 @@
       "type": "object", "additionalProperties": false,
       "required": ["kind", "expected_path", "response_path", "read_path"],
       "properties": {
-        "kind": { "type": "string", "enum": ["response_contract_mismatch", "frontend_projection_error", "async_state_invalidated", "caught_capacity_error", "filter_parameter_missing", "unknown"] },
+        "kind": { "type": "string", "enum": ["response_contract_mismatch", "frontend_projection_error", "async_state_invalidated", "caught_capacity_error", "filter_parameter_missing", "runtime_condition_false", "unknown"] },
         "expected_path": { "type": ["string", "null"] },
         "response_path": { "type": ["string", "null"] },
         "read_path": { "type": ["string", "null"] }

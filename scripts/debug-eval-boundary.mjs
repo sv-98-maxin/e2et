@@ -35,6 +35,7 @@ export function freezeTree(root) {
 
 export function authorizeEvalCommand(args, config, sessions) {
   if (!Array.isArray(args) || !args.length || args.length > 80 || args.some(arg => typeof arg !== 'string' || arg.length > 64 * 1024)) throw new Error('命令参数无效');
+  if (args.length === 1 && args[0] === '--version') return;
   if (!['commands', 'setup', 'session', 'page', 'debug', 'report'].includes(args[0])) throw new Error('本次仅授权查询、调试及报告附注');
   const definitions = config.commands ?? commandDefinitions();
   const command = definitions.find(command => command.name === args[0] && command.subcommand === args[1])
@@ -64,25 +65,52 @@ export function authorizeEvalCommand(args, config, sessions) {
   if (values['--acceptance'] !== undefined) requireFile(values['--acceptance'], [config.directory], config.directory);
   if (args[0] === 'report') {
     if (args[1] !== 'annotate') throw new Error('本次报告操作只允许 annotate');
-    requireFile(values['report-facts-json'], [path.join(config.directory, 'inputs', 'original'), path.join(config.work, 'workspace', 'reports')], config.directory);
-    requireFile(values['--diagnosis'], [config.directory], config.directory);
+    const reportFile = requireFile(values['report-facts-json'], [path.join(config.directory, 'inputs', 'original'), path.join(config.directory, 'reports')], config.directory);
+    const diagnosisFile = requireFile(values['--diagnosis'], [config.directory], config.directory);
+    if (path.dirname(diagnosisFile) !== config.directory) throw new Error('诊断输入必须是任务根目录中的普通文件');
+    const descriptor = fs.openSync(diagnosisFile, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    let diagnosisBytes;
+    try {
+      const stat = fs.fstatSync(descriptor);
+      if (!stat.isFile() || stat.size > 256 * 1024) throw new Error('诊断输入必须是 256KB 以内的普通文件');
+      const bytes = Buffer.alloc(256 * 1024 + 1), length = fs.readSync(descriptor, bytes, 0, bytes.length, 0);
+      if (length > 256 * 1024) throw new Error('诊断输入在读取期间超过上限');
+      diagnosisBytes = bytes.subarray(0, length);
+    } finally { fs.closeSync(descriptor); }
+    let input;
+    try { input = JSON.parse(diagnosisBytes); } catch { throw new Error('诊断 JSON 损坏'); }
+    if (!Array.isArray(input?.diagnoses)) throw new Error('诊断需要 diagnoses 数组');
+    for (const diagnosis of input.diagnoses) {
+      if (!Array.isArray(diagnosis?.evidence)) throw new Error('诊断需要 evidence 数组');
+      for (const evidence of diagnosis.evidence) {
+        if (typeof evidence?.kind !== 'string' || !['event', 'debug', 'code'].includes(evidence.kind)) throw new Error('证据 kind 必须是 event/debug/code 字符串');
+        if (evidence.kind === 'code') requireFile(evidence.file, [path.join(config.directory, 'inputs', 'source')], config.directory);
+      }
+    }
+    return { reportFile, diagnosisBytes };
   }
 }
 
-export function seatbeltProfile({ directory, protectedDirectory, artifacts, repo, brokerPort, providerPort }) {
+export function seatbeltProfile({ directory, brokerPort, providerPort, modelTemporary = directory }) {
   if (process.platform !== 'darwin') throw new Error('本次 eval 的权限隔离仅支持已验证的 macOS Seatbelt');
   const subpath = value => `(subpath ${JSON.stringify(path.resolve(value))})`;
   const literal = value => `(literal ${JSON.stringify(path.resolve(value))})`;
   const codex = path.join(os.homedir(), '.codex');
+  const runtime = [path.dirname(path.dirname(process.execPath)), '/usr', '/bin', '/sbin', '/System/Library', '/Library/Apple', '/Library/Frameworks', '/opt/homebrew',
+    path.join(os.homedir(), '.local', 'bin'), path.join(os.homedir(), '.cargo', 'bin')];
   return `(version 1)
 (allow default)
 (deny file-write*)
-(allow file-write* ${subpath(directory)} ${subpath(path.join(codex, 'log'))}
-  (regex #"${codex.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/(?:state|logs)_[0-9]+\\.sqlite(?:-wal|-shm)?$")
+(allow file-write-create ${literal(codex)})
+(allow file-write* ${subpath(directory)} ${subpath(modelTemporary)} ${literal(path.join(codex, 'installation_id'))}
   (literal "/dev/null") (literal "/dev/tty") (literal "/dev/ptmx") (regex #"^/dev/ttys[0-9]+$"))
 (deny file-write* ${subpath(path.join(directory, 'inputs'))} ${subpath(path.join(directory, 'skill'))} ${subpath(path.join(directory, '.e2et-eval'))} ${subpath(path.join(directory, 'bin'))})
-(deny file-read* ${subpath(artifacts)} ${subpath(repo)})
-(allow file-read* ${subpath(directory)} ${subpath(protectedDirectory)})
+(deny file-write-unlink ${literal(directory)})
+(deny file-write* ${subpath(path.join(directory, 'reports'))})
+(deny file-read-data)
+(allow file-read-data ${runtime.map(subpath).join(' ')} ${subpath(directory)} ${subpath(modelTemporary)} ${literal(path.join(codex, 'installation_id'))}
+  (literal "/private/etc/codex/requirements.toml") (literal "/private/etc/codex/managed_config.toml") (literal "/private/etc/codex/config.toml")
+  (literal "/") (literal "/dev/null") (literal "/dev/tty") (literal "/dev/urandom") (literal "/dev/random") (regex #"^/dev/(?:fd/[0-9]+|ttys[0-9]+)$"))
 (deny network-outbound)
 (allow network-outbound (remote tcp "localhost:${providerPort}") (remote tcp "localhost:${brokerPort}"))
 (deny signal process-info*)

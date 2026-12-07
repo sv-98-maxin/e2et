@@ -45,7 +45,8 @@ export function claimText(claim) {
   if (kind === 'async_state_invalidated') return `异步状态失效：读取 ${read_path} 时，状态已被微任务重置。`;
   if (kind === 'caught_capacity_error') return `容量校验失败：${read_path} 触发被捕获的 RangeError。`;
   if (kind === 'filter_parameter_missing') return `筛选请求缺少参数：${read_path}，期望 ${expected_path}。`;
+  if (kind === 'runtime_condition_false') return `运行时渲染条件不满足：${read_path} 阻止记录展示。`;
   return null;
 }
 
-export const expectedStatus = variant => variant === 4 ? 'not_reproduced' : variant === 5 ? 'insufficient_evidence' : 'located';
+export const expectedStatus = (variant, debug = true) => variant === 4 ? 'not_reproduced' : variant === 5 || variant === 7 || variant === 8 && !debug ? 'insufficient_evidence' : 'located';

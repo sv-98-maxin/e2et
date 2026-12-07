@@ -58,6 +58,15 @@ export async function originalDebugReport(runner, fixture, variant, artifacts) {
     await invoke(['assert', 'element', '-s', sid, 'css=#rows tr', '--property', 'count', '--expect', '== 2', '--group', 'load'], { pass: false });
     await invoke(['assert', 'request', '-s', sid, '/api/query', '--query', 'category == fruit', '--group', 'load'], { pass: false });
     await invoke(['assert', 'console', '-s', sid, '--no-error', '--group', 'load']);
+  } else if (variant === 7 || variant === 8) {
+    // 展示由运行时随机 guard 决定，重试直到捕获一次真实的“未展示”失败。
+    let captured = false;
+    for (let attempt = 0; attempt < 12 && !captured; attempt++) {
+      await invoke(['page', 'click', '-s', sid, 'css=#load', '--intent', '加载记录', '--group', 'load', '--wait-api', '/api/record']);
+      try { await invoke(['assert', 'text', '-s', sid, '记录：合成记录', '--within', 'css=#status', '--group', 'load']); } catch { captured = true; }
+    }
+    assert.ok(captured, '运行时 guard 夹具 12 次内未复现“未展示”失败');
+    await invoke(['assert', 'console', '-s', sid, '--no-error', '--group', 'load']);
   } else await invoke(['assert', 'text', '-s', sid, '记录：合成记录', '--within', 'css=#status', '--group', 'load'], { pass: variant === 4 });
   await invoke(['page', 'screenshot', '-s', sid, '--intent', '查询完成态', '--group', 'load']);
   const stopped = await invoke(['session', 'stop', '-s', sid]);

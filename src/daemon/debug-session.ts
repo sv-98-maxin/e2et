@@ -54,6 +54,7 @@ export class DebugSession {
 
   constructor(private readonly deps: DebugSessionDeps) {}
   enabled(): boolean { return this.binding !== undefined; }
+  blocksOrdinaryActions(): boolean { return this.enabled() || this.operation?.snapshot().input_cleanup_complete === false; }
   hasDebugged(): boolean { return this.debugged; }
 
   snapshot() {

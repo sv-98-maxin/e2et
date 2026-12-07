@@ -23,6 +23,15 @@ export function logicFor(variant) {
   const payload = await (await fetch('/api/query?' + query)).json();
   return { rows: payload.rows };
 }\n`;
+  // 两个独立随机 guard：四种组合只有一种会展示，源码与响应都无法推断本次是哪个 guard 为假。
+  if (variant === 7 || variant === 8) logic = `export async function loadRecord() {
+  const payload = await (await fetch('/api/record')).json();
+  const draw = crypto.getRandomValues(new Uint8Array(2));
+  const visible = draw[0] % 2 === 1;
+  const items = draw[1] % 2 === 1 ? [payload.data.record] : [];
+${variant === 8 ? "  try { throw new Error('渲染检查'); } catch {}\n" : ''}  if (visible && items.length > 0) return { name: items[0].name };
+  return { name: '', rows: [] };
+}\n`;
   return logic;
 }
 

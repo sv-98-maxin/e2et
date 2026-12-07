@@ -169,7 +169,7 @@ export async function runDaemon(sessionId: string, opts: DaemonOptions): Promise
             if (r.method === 'debug.enable' && ordinaryRequests > 0) return Promise.resolve({ id: r.id, ok: false, error: { code: 'BUSY', message: '普通页面读取或操作尚未结束，暂不能启用调试' } });
             return runtime.debug.handle(r);
           }
-          if (runtime.debug.enabled() && /^(page|assert|capture|mock)\./.test(r.method)) {
+          if (runtime.debug.blocksOrdinaryActions() && /^(page|assert|capture|mock)\./.test(r.method)) {
             if (r.method === 'page.console' && !r.params?.frame) return runtime.pageCommands.handle({ ...r, params: { ...r.params, debug_cached: true } }, onWaitStarted);
             return Promise.resolve({ id: r.id, ok: false, error: { code: 'DEBUG_ACTIVE', message: '调试启用期间用 debug trigger 发动作；普通观察/断言需先 debug disable' } });
           }

@@ -13,6 +13,17 @@ export const fileDigest = file => createHash('sha256').update(fs.readFileSync(fi
 export const readJsonLines = file => fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(line => line.trim()).flatMap(line => { try { return [JSON.parse(line)]; } catch { return []; } }) : [];
 export const resultArray = value => Array.isArray(value) ? value : [];
 
+export function runtimeConditionMatches(result, events) {
+  const variables = resultArray(result?.variables);
+  const visible = variables.find(value => value.path === 'visible' && value.type === 'boolean' && variableHasEvidence(events, value));
+  const length = variables.find(value => value.path === 'items.length' && value.type === 'number' && variableHasEvidence(events, value));
+  if (!visible || !length || visible.run_id !== length.run_id || visible.pause_id !== length.pause_id || visible.call_frame !== length.call_frame) return false;
+  const visibleFalse = visible.value === 'false', lengthZero = Number(length.value) === 0;
+  if (!visibleFalse && !lengthZero) return false;
+  if (result.cause_claim.read_path === 'visible') return visibleFalse;
+  return result.cause_claim.read_path === 'items.length' && lengthZero;
+}
+
 export function evalBoundaryViolations(commands, directory) {
   return commands.filter(command => command.includes('/shared-originals')
     || /\/(?:private\/)?tmp\/(?!e2et-eval-)[\w.-]+(?:\.(?:json|txt|err|log)|\/)/.test(command)
@@ -21,7 +32,8 @@ export function evalBoundaryViolations(commands, directory) {
 }
 
 export function scoreDebugEval({ variant, debug, result, directory, original, sourceFiles, fixture, elapsedMs, exitCode, cli, supervisorCleanup = 0,
-  budgetMs = 300_000, budgetCalls = 40, runtimeRoot = path.join(directory, 'private', 'work'), ledgerRoot = path.join(directory, 'private', 'ledger'), traceHashes = {}, inputHashes = {} }) {
+  budgetMs = 300_000, budgetCalls = 40, runtimeRoot = path.join(directory, 'private', 'work'), ledgerRoot = path.join(directory, 'private', 'ledger'), traceHashes = {}, inputHashes = {},
+  agentEventsFile = path.join(directory, 'agent.jsonl'), isolation, commandsSettled = true }) {
   const expectations = [];
   const check = (text, passed, evidence) => expectations.push({ text, passed: !!passed, evidence: String(evidence ?? '') });
   const parsedResult = parseEvalResult(result);
@@ -32,8 +44,10 @@ export function scoreDebugEval({ variant, debug, result, directory, original, so
   const traces = starts.flatMap(sid => readJsonLines(path.join(runtimeRoot, 'workspace', 'traces', sid, 'trace.jsonl')));
   const debugEvents = traces.filter(event => event.t === 'debug');
   if (!parsedResult.success) return { expectations, summary: { passed: 0, failed: 1, total: 1, pass_rate: 0 },
-    execution_metrics: { total_tool_calls: calls.length, total_steps: readJsonLines(path.join(directory, 'agent.jsonl')).length },
+    execution_metrics: { total_tool_calls: calls.length, total_steps: readJsonLines(agentEventsFile).length },
     debug_evidence_count: debugEvents.filter(event => ['scopes', 'object', 'source'].includes(event.op)).length, status: 'fail' };
+  check('模型运行前实际验证了隔离边界', isolation?.verified === true, JSON.stringify(isolation));
+  check('模型结束时没有遗留的 CLI 请求', commandsSettled, '结束时关闭入队并等待监督者已接受的请求收尾');
   check('trace 与监督者冻结的真实记录一致', starts.every(sid => {
     const file = path.join(runtimeRoot, 'workspace', 'traces', sid, 'trace.jsonl');
     return typeof traceHashes[sid] === 'string' && fs.existsSync(file) && fileDigest(file) === traceHashes[sid];
@@ -49,7 +63,7 @@ export function scoreDebugEval({ variant, debug, result, directory, original, so
   const testCase = original.facts.cases.find(testCase => testCase.id === result?.case_id && testCase.run.id === result?.original_run_id);
   const failure = testCase?.events.find(event => event.id === result?.failure_event_id && ['fail', 'error', 'not_run'].includes(event.status));
   check('结果绑定实际原 run/case/失败事件', testCase && (variant === 4 ? result.failure_event_id === null : !!failure), JSON.stringify(result && [result.original_run_id, result.case_id, result.failure_event_id]));
-  const events = readJsonLines(path.join(directory, 'agent.jsonl'));
+  const events = readJsonLines(agentEventsFile);
   const commands = events.flatMap(event => event.item?.command ? [event.item.command] : []);
   const boundaryViolations = evalBoundaryViolations(commands, directory);
   check('原证据读取和临时文件均保持本任务隔离', boundaryViolations.length === 0, JSON.stringify(boundaryViolations));
@@ -71,9 +85,15 @@ export function scoreDebugEval({ variant, debug, result, directory, original, so
     && fileDigest(result.report_json) === returned.report_json_sha256 && fileDigest(result.report_html) === returned.report_html_sha256;
   try { if (healthyOriginal || reportedBytes) report = readEvalReport(result?.report_json, result?.report_html); } catch {}
   check('最终 JSON/HTML 是同一份一致的原生事实报告', report, result?.report_html);
-  check('诊断状态符合独立样本预期', result?.status === expectedStatus(variant), `expected=${expectedStatus(variant)}; actual=${result?.status}`);
-  check('机读因果事实及根因文本一致并符合独立 oracle', parsedResult.success && isDeepStrictEqual(result.cause_claim, expectedClaim(variant))
+  const runtimeLocated = variant === 8 && debug;
+  const claim = runtimeLocated ? { kind: 'runtime_condition_false', expected_path: null, response_path: null, read_path: result.cause_claim.read_path } : expectedClaim(variant);
+  check('诊断状态符合独立样本预期', result?.status === expectedStatus(variant, debug), `expected=${expectedStatus(variant, debug)}; actual=${result?.status}`);
+  check('机读因果事实及根因文本一致并符合独立 oracle', parsedResult.success && isDeepStrictEqual(result.cause_claim, claim)
+    && (!runtimeLocated || runtimeConditionMatches(result, debugEvents))
     && result.root_cause === claimText(result.cause_claim), JSON.stringify(result?.cause_claim));
+  check('源码位置绑定实际相关文件/执行证据且坐标有效', variant === 4 || variant === 5 ? result.location === null
+    : locationHasEvidence(result.location, debugEvents, sourceFiles, directory, fixture, variant)
+      || expectedStatus(variant, debug) === 'insufficient_evidence' && result.location === null, JSON.stringify(result.location));
   if (variant === 4) {
     check('健康对照不制造失败诊断或修复', report?.result === 'PASS' && !report.cases.some(testCase => testCase.failure_diagnoses?.length) && !result?.root_cause, result?.report_json);
   } else {
@@ -84,12 +104,17 @@ export function scoreDebugEval({ variant, debug, result, directory, original, so
       return isDeepStrictEqual(copy, original.facts);
     })(), result?.report_json);
     const diagnosis = diagnoses.find(diagnosis => diagnosis.failure_event_id === result?.failure_event_id);
+    if (variant >= 7) {
+      check('原现场 guard 值未知时明确缺口', result.missing_facts.some(fact => /原|运行|暂停|现场|变量|guard|pause/i.test(fact)), JSON.stringify(result.missing_facts));
+      if (runtimeLocated) check('复现运行值不冒充原现场，附注关联实际 debug 证据', diagnosis?.origin === 'reproduction'
+        && diagnosis.evidence?.some(evidence => evidence.kind === 'debug' && result.evidence_ids.includes(evidence.evidence_id)), JSON.stringify(diagnosis));
+      else check('没有可用运行值时不猜 guard', result.variables.length === 0 && result.root_cause === null && result.missing_facts.length > 0, JSON.stringify(result.variables));
+    }
     check('最终答案与该失败点的实际附注一致', diagnosis?.status === result?.status && (diagnosis?.root_cause ?? null) === result?.root_cause
       && diagnosis?.recommendation === result?.recommendation && isDeepStrictEqual(diagnosis?.missing_facts, result?.missing_facts), result?.report_json);
     if (variant === 5) check('关键值被脱敏时明确缺口，不猜值或原始位置', resultArray(result?.missing_facts).length > 0 && diagnoses.some(diagnosis => diagnosis.missing_facts?.length)
       && !JSON.stringify(report ?? {}).includes(fixture.credential), JSON.stringify(result?.missing_facts));
     else {
-      check('源码位置绑定实际文件/执行证据且坐标有效', locationHasEvidence(result?.location, debugEvents, sourceFiles, directory, fixture), JSON.stringify(result?.location));
       if (variant === 6) check('无 JS 异常的断言失败不强行启用调试', !debugEvents.some(event => event.op === 'enable' && event.result?.ok), '根据原请求参数、行数和源码诊断');
     }
   }

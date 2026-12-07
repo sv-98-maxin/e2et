@@ -1,0 +1,58 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { runDebugModel } from '../../scripts/debug-eval-runner.mjs';
+
+let root: string;
+beforeEach(() => { root = fs.mkdtempSync('/private/tmp/e2et-eval-runner-'); });
+afterEach(() => { fs.rmSync(root, { recursive: true, force: true }); });
+
+async function run(events: unknown[], exitCode: number) {
+  const directory = path.join(root, 'agent'), protectedDirectory = path.join(root, 'protected');
+  fs.mkdirSync(directory); fs.mkdirSync(protectedDirectory);
+  const executable = path.join(root, 'fake-codex.cjs');
+  fs.writeFileSync(executable, '#!/usr/bin/env node\n' + events.map(event => 'console.log(' + JSON.stringify(JSON.stringify(event)) + ');').join('\n') + '\nprocess.exitCode=' + exitCode + ';');
+  fs.chmodSync(executable, 0o755);
+  return runDebugModel({ directory, protectedDirectory, profile: '(version 1) (allow default)', env: process.env,
+    supervisor: { seal: () => true } }, 'synthetic runner probe', { codex: executable, model: 'synthetic', providerName: 'test', providerConfig: '{}', budgetMs: 5000 });
+}
+
+describe('eval 只采信成功 turn 的最终结果', () => {
+  it('中间 JSON 后发生 429，不能把 progress 当最终结果', async () => {
+    const result = await run([{ type: 'item.completed', item: { type: 'agent_message', text: '{"progress":"reading evidence"}' } },
+      { type: 'turn.failed', error: { message: 'unexpected status 429 Too Many Requests' } }], 1);
+    expect(result.result).toBeUndefined(); expect(result.providerBlocked).toBe(true);
+  });
+  it('HTTP 500 是 provider 故障，不能记模型能力失败', async () => {
+    const result = await run([{ type: 'turn.failed', error: { message: 'unexpected status 500 Internal Server Error' } }], 1);
+    expect(result.providerBlocked).toBe(true);
+  });
+  it('早先成功的 JSON 不能覆盖后来失败的 turn', async () => {
+    const result = await run([{ type: 'item.completed', item: { type: 'agent_message', text: '{"ready":true}' } }, { type: 'turn.completed', usage: {} },
+      { type: 'turn.failed', error: { message: 'HTTP 503 Service Unavailable' } }], 1);
+    expect(result.result).toBeUndefined(); expect(result.providerBlocked).toBe(true);
+  });
+  it('重连后成功完成的最终结果保留，不因早期 503 重试', async () => {
+    const result = await run([{ type: 'error', message: 'Reconnecting: HTTP 503 Service Unavailable' },
+      { type: 'item.completed', item: { type: 'agent_message', text: '{"ready":true}' } }, { type: 'turn.completed', usage: {} }], 0);
+    expect(result.result).toEqual({ ready: true }); expect(result.providerBlocked).toBe(false);
+  });
+  it('已恢复的 503 不能把最终上下文超限改成 provider 故障', async () => {
+    const result = await run([{ type: 'error', message: 'Reconnecting: HTTP 503 Service Unavailable' },
+      { type: 'item.completed', item: { type: 'command_execution', command: 'synthetic CLI', exit_code: 0 } },
+      { type: 'turn.failed', error: { message: 'Context window exceeded' } }], 1);
+    expect(result.result).toBeUndefined(); expect(result.providerBlocked).toBe(false);
+    expect(result.providerErrors).toEqual(['Reconnecting: HTTP 503 Service Unavailable']);
+  });
+  it('重连后的最终 429 仍然是 provider 故障', async () => {
+    const result = await run([{ type: 'error', message: 'Reconnecting: HTTP 503 Service Unavailable' },
+      { type: 'item.completed', item: { type: 'command_execution', command: 'synthetic CLI', exit_code: 0 } },
+      { type: 'turn.failed', error: { message: 'HTTP 429 Too Many Requests' } }], 1);
+    expect(result.result).toBeUndefined(); expect(result.providerBlocked).toBe(true);
+  });
+  it('成功结束但最终文本不是 JSON，属于结果合同失败', async () => {
+    const result = await run([{ type: 'error', message: 'Reconnecting: HTTP 503 Service Unavailable' },
+      { type: 'item.completed', item: { type: 'agent_message', text: 'not JSON' } }, { type: 'turn.completed', usage: {} }], 0);
+    expect(result.result).toBeUndefined(); expect(result.providerBlocked).toBe(false);
+  });
+});

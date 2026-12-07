@@ -4,6 +4,7 @@ import fsDefault from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { createHash } from 'node:crypto';
 import { appendTraceEvent, writeSessionStart, writeSessionEnd } from '../../daemon/trace.js';
 import { generateSessionReport } from '../session.js';
 import { annotateReport } from '../annotate.js';
@@ -34,6 +35,47 @@ function input(sid = 's_00000001', overrides: Record<string, unknown> = {}) {
 function diagnosis(value = input()) { const file = path.join(home, 'diagnosis.json'); fs.writeFileSync(file, JSON.stringify(value)); return file; }
 
 describe('原生报告附注', () => {
+  it.each(['code', 'debug', 'event'])('数组 kind=[%s] 在读取代码证据前被拒绝', kind => {
+    const source = original(), file = path.join(home, 'other-source.js');
+    fs.writeFileSync(file, 'export const synthetic = "another run";');
+    const evidence = [{ kind: 'event', source: 'original', run_id: source.sid, event_id: 'as1' },
+      { kind: [kind], source: 'original', run_id: source.sid, file, line: 1, sha256: createHash('sha256').update(fs.readFileSync(file)).digest('hex') }];
+    const inputFile = diagnosis(input(source.sid, { evidence })), opened = vi.spyOn(fsDefault, 'openSync');
+    let error;
+    syncBuiltinESMExports();
+    try { annotateReport(source.json, inputFile, process.env); } catch (caught) { error = caught; }
+    expect(opened.mock.calls.filter(([target]) => target === file)).toHaveLength(0);
+    expect(error).toMatchObject({ code: 'DIAGNOSIS_INPUT' });
+  });
+
+  it('合法代码证据确实打开并读取一次，不能留下恒为零的计数', () => {
+    const source = original(), file = path.join(home, 'valid-source.js');
+    fs.writeFileSync(file, 'export const synthetic = "legitimate evidence";');
+    const evidence = [{ kind: 'event', source: 'original', run_id: source.sid, event_id: 'as1' },
+      { kind: 'code', source: 'original', run_id: source.sid, file, line: 1, sha256: createHash('sha256').update(fs.readFileSync(file)).digest('hex') }];
+    const inputFile = diagnosis(input(source.sid, { evidence })), opened = vi.spyOn(fsDefault, 'openSync');
+    syncBuiltinESMExports();
+    const output = annotateReport(source.json, inputFile, process.env);
+    expect(opened.mock.calls.filter(([target]) => target === file)).toHaveLength(1);
+    expect(JSON.parse(fs.readFileSync(output.json, 'utf8')).cases[0].failure_diagnoses[0].evidence[1].facts.text).toContain('legitimate evidence');
+  });
+
+  it.each([{ status: ['located'], root_cause: undefined, missing_facts: ['尚缺原值'] }, { origin: ['original'] }])('诊断枚举必须是字符串 %j', invalid => {
+    const source = original();
+    expect(() => annotateReport(source.json, diagnosis(input(source.sid, invalid)), process.env)).toThrowError(/状态或来源/);
+  });
+
+  it.each(['case_result', 'event_type', 'event_status', 'run_mode'])('原生事实枚举 %s 必须在读取 HTML 前拒绝数组', field => {
+    const source = original(), facts = source.facts;
+    if (field === 'case_result') facts.cases[0].result = ['FAIL'];
+    else if (field === 'run_mode') facts.cases[0].run.mode = ['source'];
+    else facts.cases[0].events[0][field === 'event_type' ? 'type' : 'status'] = [field === 'event_type' ? 'action' : 'pass'];
+    fs.writeFileSync(source.json, JSON.stringify(facts));
+    let error;
+    try { annotateReport(source.json, diagnosis(), process.env); } catch (caught) { error = caught; }
+    expect(error).toMatchObject({ code: 'REPORT_INPUT' });
+  });
+
   it('最终 JSON/HTML 含根因和真实证据，原 FAIL、断言、事件、截图、run 和原文件字节不变', () => {
     const source = original(), bytes = fs.readFileSync(source.json), html = fs.readFileSync(source.html);
     const output = annotateReport(source.json, diagnosis(), process.env);

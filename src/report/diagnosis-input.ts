@@ -50,10 +50,12 @@ export function readNativeDiagnosisReport(file: string): { report: ReportData & 
     && Array.isArray(input.cases) && input.cases.length > 0, '原生报告结构无效', 'REPORT_INPUT');
   const cases = input.cases as unknown[];
   requireDiagnosis(cases.every(testCase => record(testCase) && text(testCase.id) && text(testCase.name)
-    && ['PASS', 'FAIL', 'BLOCKED'].includes(String(testCase.result)) && Array.isArray(testCase.steps)
+    && typeof testCase.result === 'string' && ['PASS', 'FAIL', 'BLOCKED'].includes(testCase.result) && Array.isArray(testCase.steps)
     && Array.isArray(testCase.events) && testCase.events.every(event => record(event) && text(event.id) && Number.isInteger(event.sequence)
-      && ['action', 'assert', 'capture', 'screenshot', 'observation', 'error'].includes(String(event.type)) && ['pass', 'fail', 'error', 'not_run'].includes(String(event.status)))
-    && Array.isArray(testCase.images) && record(testCase.run) && text(testCase.run.id) && ['source', 'replay'].includes(String(testCase.run.mode))), '原生报告缺 case/run/事件身份', 'REPORT_INPUT');
+      && typeof event.type === 'string' && ['action', 'assert', 'capture', 'screenshot', 'observation', 'error'].includes(event.type)
+      && typeof event.status === 'string' && ['pass', 'fail', 'error', 'not_run'].includes(event.status))
+    && Array.isArray(testCase.images) && record(testCase.run) && text(testCase.run.id)
+    && typeof testCase.run.mode === 'string' && ['source', 'replay'].includes(testCase.run.mode)), '原生报告缺 case/run/事件身份', 'REPORT_INPUT');
   requireDiagnosis(new Set(cases.map(testCase => (testCase as ReportCase).id)).size === cases.length, '原生报告 case id 重复', 'REPORT_INPUT');
   for (const testCase of cases as ReportCase[]) requireDiagnosis(new Set(testCase.events!.map(event => event.id)).size === testCase.events!.length, '原生报告事件身份重复', 'REPORT_INPUT');
   const html = readDiagnosisFile(path.join(path.dirname(file), 'report.html')).toString('utf8');
@@ -87,7 +89,8 @@ export function validateDiagnoses(input: unknown, report: ReportData, env: NodeJ
     requireDiagnosis(failure ? ['fail', 'error', 'not_run'].includes(failure.status) : raw.failure_event_id === undefined && testCase.result === 'BLOCKED', '失败事件不存在、不属于该案例或不是失败点', 'DIAGNOSIS_REFERENCE');
     const identity = JSON.stringify([raw.run_id, raw.case_id, raw.failure_event_id]);
     requireDiagnosis(!identities.has(identity), '同一个失败点不能重复提交诊断'); identities.add(identity);
-    requireDiagnosis(['located', 'insufficient_evidence', 'not_reproduced', 'blocked'].includes(String(raw.status)) && ['original', 'reproduction'].includes(String(raw.origin)), '诊断状态或来源无效');
+    requireDiagnosis(typeof raw.status === 'string' && ['located', 'insufficient_evidence', 'not_reproduced', 'blocked'].includes(raw.status)
+      && typeof raw.origin === 'string' && ['original', 'reproduction'].includes(raw.origin), '诊断状态或来源无效');
     requireDiagnosis(text(raw.recommendation) && (raw.root_cause === undefined || text(raw.root_cause)) && (raw.status !== 'located' || text(raw.root_cause)), '已定位需要根因，所有诊断需要具体建议');
     requireDiagnosis(Array.isArray(raw.missing_facts) && raw.missing_facts.every(text) && (raw.status === 'located' || raw.missing_facts.length > 0), '未定位必须写明具体缺失事实');
     requireDiagnosis(Array.isArray(raw.evidence) && raw.evidence.length > 0 && raw.evidence.length <= 20, '诊断需要 1–20 条可回查证据');
@@ -103,7 +106,8 @@ export function validateDiagnoses(input: unknown, report: ReportData, env: NodeJ
 }
 
 function validateEvidence(value: unknown, testCase: ReportCase, env: NodeJS.ProcessEnv): DiagnosisEvidence {
-  requireDiagnosis(record(value) && ['event', 'debug', 'code'].includes(String(value.kind)) && ['original', 'reproduction'].includes(String(value.source)) && text(value.run_id), '证据需要 kind/source/run_id');
+  requireDiagnosis(record(value) && typeof value.kind === 'string' && ['event', 'debug', 'code'].includes(value.kind)
+    && typeof value.source === 'string' && ['original', 'reproduction'].includes(value.source) && text(value.run_id), '证据需要 kind/source/run_id');
   requireDiagnosis(value.note === undefined || text(value.note), '证据说明必须是非空文本');
   let facts: unknown;
   if (value.kind === 'event') {

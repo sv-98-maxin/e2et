@@ -7,7 +7,7 @@ import { appendTraceEvent, writeSessionStart, writeSessionEnd } from '../daemon/
 import { generateSessionReport } from '../report/session.js';
 import { annotateReport } from '../report/annotate.js';
 import { logicFor } from '../../test/fixtures/debug/variant.mjs';
-import { scoreDebugEval } from '../../scripts/debug-eval-score.mjs';
+import { runtimeConditionMatches, scoreDebugEval } from '../../scripts/debug-eval-score.mjs';
 
 const digest = (file: string) => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 const cause = '响应结构偏离契约：期望 data.record，实际 data.item，代码读取 data.record。';
@@ -68,7 +68,7 @@ function fixture() {
     report_json: enhanced.json, report_html: enhanced.html };
   const args = { variant: 0, debug: true, directory, original, result, sourceFiles: { 'logic.js': digest(path.join(sourceDirectory, 'logic.js')) },
     fixture: { origin: 'http://127.0.0.1:9000', credential: 'unpublished-synthetic-credential', sources: { 'logic.js': logicFor(0) } },
-    elapsedMs: 1000, exitCode: 0, cli: '/trusted/cli.js', traceHashes: { [reproduction]: digest(traceFile) }, inputHashes: {
+    elapsedMs: 1000, exitCode: 0, cli: '/trusted/cli.js', traceHashes: { [reproduction]: digest(traceFile) }, isolation: { verified: true }, inputHashes: {
       'inputs/original/report.json': digest(path.join(originalDirectory, 'report.json')),
       'inputs/original/report.html': digest(path.join(originalDirectory, 'report.html')),
       'inputs/source/logic.js': digest(path.join(sourceDirectory, 'logic.js')),
@@ -77,6 +77,30 @@ function fixture() {
 }
 
 describe('debug eval 拒绝假阳性', () => {
+  it('渲染阻断必须由同一暂停帧的 visible 和数组 length 证明，拒绝猜分支和串帧', () => {
+    const base = { t: 'debug', session_id: 's_deadbeef', target_id: 'target', document_epoch: 1, pause_id: 'p1' };
+    const events = [
+      { ...base, id: 'pause', op: 'paused', data: { frames: [{ ref: 'f1' }] } },
+      { ...base, id: 'scopes', op: 'scopes', data: { call_frame: 'f1', scopes: [{ properties: [
+        { name: 'visible', value: { type: 'boolean', value: false } }, { name: 'items', value: { type: 'object', ref: 'array' } },
+      ] }] } },
+      { ...base, id: 'object', op: 'object', data: { ref: 'array', properties: [{ name: 'length', value: { type: 'number', value: 1 } }] } },
+    ];
+    const result = { cause_claim: { read_path: 'visible' }, variables: [
+      { path: 'visible', type: 'boolean', value: 'false', run_id: 's_deadbeef', pause_id: 'p1', call_frame: 'f1', evidence_id: 'scopes' },
+      { path: 'items.length', type: 'number', value: '1', run_id: 's_deadbeef', pause_id: 'p1', call_frame: 'f1', evidence_id: 'object' },
+    ] };
+    expect(runtimeConditionMatches(result, events)).toBe(true);
+    result.cause_claim.read_path = 'items.length'; expect(runtimeConditionMatches(result, events)).toBe(false);
+    result.cause_claim.read_path = 'visible'; result.variables[1].call_frame = 'other'; expect(runtimeConditionMatches(result, events)).toBe(false);
+    result.variables[1].call_frame = 'f1'; result.variables[0].value = 'true'; expect(runtimeConditionMatches(result, events)).toBe(false);
+    result.variables[0].value = 'false'; result.cause_claim.read_path = 'visible && items.length > 0';
+    expect(runtimeConditionMatches(result, events)).toBe(false);
+    events[1].data!.scopes![0].properties[0].value.value = true;
+    events[2].data!.properties![0].value.value = 0;
+    result.variables[0].value = 'true'; result.variables[1].value = '0'; result.cause_claim.read_path = 'items.length';
+    expect(runtimeConditionMatches(result, events)).toBe(true);
+  });
   it('真实原生附注与当前暂停身份通过', () => {
     expect(scoreDebugEval(fixture().args).status).toBe('pass');
   });
@@ -95,8 +119,35 @@ describe('debug eval 拒绝假阳性', () => {
   it('另一暂停或栈帧不能借用旧变量值', () => {
     const f = fixture(); f.result.variables[0].pause_id = 'p2'; f.result.variables[0].call_frame = 'other-frame'; expect(scoreDebugEval(f.args).status).toBe('fail');
   });
+  it('同一暂停第二次 scopes 读出的变量可引用第二次证据', () => {
+    const f = fixture();
+    const events = fs.readFileSync(f.traceFile, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+    const end = events.pop();
+    events.push({ t: 'debug', id: 'd_scope_second', session_id: f.reproduction, target_id: 'target', document_epoch: 1, pause_id: 'p1', op: 'scopes',
+      data: { pause_id: 'p1', call_frame: 'f1', scopes: [{ scope_type: 'local', properties: [{ name: 'selected', value: { type: 'undefined' } }] }] } }, end);
+    fs.writeFileSync(f.traceFile, events.map(event => JSON.stringify(event)).join('\n') + '\n');
+    f.args.traceHashes[f.reproduction] = digest(f.traceFile);
+    f.result.variables[0].evidence_id = 'd_scope_second'; f.result.evidence_ids.push('d_scope_second');
+    expect(scoreDebugEval(f.args).status).toBe('pass');
+  });
+  it('重复 object 读取同一叶子，证据身份以声明的实际读取为准', () => {
+    const f = fixture();
+    const events = fs.readFileSync(f.traceFile, 'utf8').trim().split('\n').map(line => JSON.parse(line)), end = events.pop();
+    const fact = (id: string, op: string, data: unknown) => ({ t: 'debug', id, op, data, session_id: f.reproduction, target_id: 'target', document_epoch: 1, pause_id: 'p1' });
+    events.push(fact('d_payload_scope', 'scopes', { call_frame: 'f1', scopes: [{ scope_type: 'local', properties: [{ name: 'payload', value: { type: 'object', ref: 'o_payload' } }] }] }),
+      fact('d_data', 'object', { ref: 'o_payload', properties: [{ name: 'data', value: { type: 'object', ref: 'o_data' } }] }),
+      fact('d_item', 'object', { ref: 'o_data', properties: [{ name: 'item', value: { type: 'object', ref: 'o_item' } }] }),
+      fact('d_quantity_first', 'object', { ref: 'o_item', properties: [{ name: 'quantity', value: { type: 'number', value: 9 } }] }),
+      fact('d_quantity_second', 'object', { ref: 'o_item', properties: [{ name: 'quantity', value: { type: 'number', value: 9 } }] }), end);
+    fs.writeFileSync(f.traceFile, events.map(event => JSON.stringify(event)).join('\n') + '\n'); f.args.traceHashes[f.reproduction] = digest(f.traceFile);
+    Object.assign(f.result.variables[0], { path: 'payload.data.item.quantity', type: 'number', value: '9', evidence_id: 'd_quantity_second' });
+    f.result.evidence_ids.push('d_quantity_second'); expect(scoreDebugEval(f.args).status).toBe('pass');
+  });
   it('编造的源码路径即使叫 logic.js 也必须失败', () => {
     const f = fixture(); f.result.location.file_or_url = '/no/such/logic.js'; expect(scoreDebugEval(f.args).status).toBe('fail');
+  });
+  it('真实文件的无关行不能作为故障位置', () => {
+    const f = fixture(); f.result.location.line = 1; f.result.location.column = 0; expect(scoreDebugEval(f.args).status).toBe('fail');
   });
   it('F01 与 F02 的因果方向相反，关键词相同也必须失败', () => {
     const f = fixture(); f.result.root_cause = '后端响应结构正确返回 data.record，前端代码错误读取 data.item。'; expect(scoreDebugEval(f.args).status).toBe('fail');

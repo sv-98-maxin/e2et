@@ -27,6 +27,8 @@ metadata:
 
 页面操作的特殊用法见[交互](references/operations.md)，文本严格等值、样式、Console、iframe 检查见[UI 断言](references/ui-check.md)。按需读手册。
 
+诊断以解释失败为目标，不以调用 debug 为目标。原报告、请求/响应、Console 和源码足够证明原因时直接附注；只有决定结论的运行时事实未知时才考虑 debug。元素未展示但没有报错也可能缺运行时变量；当前 debug 仅支持异常暂停，无可用暂停点时按[调试能力边界](references/debugging.md#何时使用-debug)保留缺口，不凭渲染条件猜现场值。
+
 ## 页面测试：最短路径
 
 以匿名检查页面可见标题为例。先运行 `e2et setup`，把 `workspace` 设为返回的 `data.workspace`。需要登录时换成[本次身份对应的启动命令](references/setup-auth.md)。
