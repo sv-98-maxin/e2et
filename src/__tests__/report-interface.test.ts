@@ -67,16 +67,15 @@ describe('报告交互合同', () => {
     expect(dom.el('replay-section').hidden).toBe(false);
     expect(dom.el('steps').textContent).toContain('打开 库存');
   });
-  it('验收行按表头顺序排列期望、实测和结果，顶部不暴露技术入口', () => {
+  it('验收行按验证点、验法和实际结果排列，顶部不暴露技术入口', () => {
     const dom = renderDom(report());
     const row = dom.el('checks').querySelector('.check')!;
-    expect(row.children.map(child => child.className)).toEqual(['check-head', 'check-cell expected', 'check-cell actual', 'check-result']);
-    expect(row.children[1].textContent).toContain('10');
+    expect(row.children.map(child => child.className)).toEqual(['check-head', 'check-method', 'check-results']);
+    expect(row.children[0].textContent).toContain('10');
+    expect(row.children[1].textContent).toContain('实际检查');
     expect(row.children[2].textContent).toContain('8');
-    expect(row.children[3].textContent).toContain('失败');
-    expect(row.children[1].classList.contains('expected')).toBe(true);
-    expect(row.children[2].classList.contains('actual')).toBe(true);
-    expect((row.children[2] as HTMLElement).dataset.state).toBe('fail');
+    expect(row.children[2].textContent).toContain('失败');
+    expect(row.querySelector('.check-observation')!.dataset.state).toBe('fail');
     expect(dom.document.querySelector('.technical-links')).toBe(null);
   });
   it('汇总报告顶部保留来源报告入口，并拒绝非安全协议', () => {
@@ -84,7 +83,8 @@ describe('报告交互合同', () => {
     data.links = [{ label: '来源报告 s_00000001', url: 'file:///tmp/report.html' }, { label: '坏链接', url: 'javascript:alert(1)' }];
     const dom = renderDom(data);
     const links = dom.el('report-links').querySelectorAll('.source-report-link');
-    expect(links.map(link => link.textContent)).toEqual(['来源报告 s_00000001']);
+    expect(links.map(link => link.textContent)).toEqual(['来源报告 1']);
+    expect(links[0]!.getAttribute('title')).toBe('来源报告 s_00000001');
     expect(links[0]!.getAttribute('href')).toBe('file:///tmp/report.html');
   });
   it('未选择验收行时展示明确引导，选中后才展示证据', () => {
@@ -152,20 +152,22 @@ describe('报告交互合同', () => {
     expect(csp).toContain("default-src 'none'");
     expect(csp).not.toContain('connect-src');
   });
-  it('场景依据保持对应关系，完整范围的空列表显示明确说明', () => {
+  it('不在主视图重复验收场景，只为真实覆盖缺口提示', () => {
     const data = acceptanceReport();
     data.cases[0].coverage = { plan: ['库存验收'], executed: ['库存验收'], missing: [], unplanned: [] };
     const dom = renderDom(data), context = dom.el('context');
-    expect(context.querySelectorAll('.scope-card')).toHaveLength(1);
-    expect(context.querySelector('.scope-meta')?.textContent).toContain('1/2 项验收通过');
-    const source = context.querySelector('.scope-source')!;
-    expect(source.querySelector('strong')?.textContent).toBe('库存验收');
-    expect(source.querySelector('span')?.textContent).toContain('独立验收说明');
-    expect(context.querySelector('.scope-sources')?.open).toBe(false);
-    expect(context.querySelector('.coverage-details')?.open).toBe(false);
-    const groups = context.querySelectorAll('.coverage-group');
-    expect(groups.find(group => group.querySelector('strong')?.textContent === '缺失')?.querySelector('li')?.textContent).toBe('无缺失');
-    expect(groups.find(group => group.querySelector('strong')?.textContent === '计划外')?.querySelector('li')?.textContent).toBe('无计划外项');
+    expect(context.querySelector('.scope-details')).toBe(null);
+    expect(context.querySelector('.scope-card')).toBe(null);
+    expect(context.querySelector('.scope-source')).toBe(null);
+    expect(context.querySelector('.coverage-boundary')).toBe(null);
+    expect(dom.el('checks').querySelectorAll('.check')).toHaveLength(2);
+    expect(dom.el('checks').textContent).toContain('库存验收');
+
+    data.cases[0].coverage = { plan: ['库存验收', '审批详情'], executed: ['库存验收'], missing: ['审批详情'], unplanned: ['补充场景'] };
+    const gap = renderDom(data).el('context');
+    expect(gap.textContent).toContain('覆盖缺口');
+    expect(gap.textContent).toContain('审批详情');
+    expect(gap.textContent).toContain('补充场景');
   });
   it('默认使用浅色主题，手动切换后进入深色', () => {
     const dom = renderDom(report());
@@ -205,7 +207,7 @@ describe('报告交互合同', () => {
     const dom = renderDom(data);
     const row = dom.el('checks').querySelector('.check')!;
     expect(row.querySelector('.check-name')!.textContent).toContain('页面元素数量');
-    expect(row.querySelector('.check-name')!.textContent).toContain('打开 上传列表');
+    expect(row.querySelector('.check-head')!.textContent).toContain('打开 上传列表');
     expect(row.querySelector('.check-name')!.textContent).not.toContain('.next-upload-list-item');
     expect(row.textContent).toContain('找到 1 个元素');
     expect(row.textContent).not.toContain('{"matches":1}');

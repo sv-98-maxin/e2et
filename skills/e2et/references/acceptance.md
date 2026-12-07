@@ -42,10 +42,14 @@ req 和 JSON path 从真实动作/返回取得。assert request 的 body/query�
 需要冻结要求并逐项关联检查时，在对应的 `session start`、`verify` 或 `case run` 传 `--acceptance '<file>'`；普通文本检查直接 assert。
 
 ```json
-{"schemaVersion":1,"scenarios":[{"id":"title","goal":"核对标题","source":{"kind":"user","text":"标题包含记录列表"},"preconditions":[],"checks":[{"id":"title.text","expectation":"标题包含记录列表"}]}]}
+{"schemaVersion":1,"scenarios":[{"id":"title","goal":"核对标题","source":{"kind":"user","text":"标题包含记录列表"},"preconditions":[],"checks":[{"id":"title.text","title":"页面显示记录列表标题","method":"打开页面后读取标题文本，检查包含记录列表。","expectation":"标题包含记录列表"}]}]}
 ```
 
 scenario ID 对应 group，check ID 全局唯一。正式 assert 传 `--check-id title.text` 且 group=title；未绑定项保持未核销。source.kind 可为 user/contract/case/host，至少有 text/ref；预期不能从 actual 反填。CLI 校验并冻结文件，不配置内部快照。
+
+让每个检查回答三件事：`title` 用一句短话说验证点，`method` 说明触发动作和检查对象，`expectation` 保留完整预期。`title/method` 在旧输入中可省，提供时须为非空字符串；多项业务验收在执行前写齐，避免把长技术条件当标题。一个验证点可绑定多条正式断言，报告逐条展示实测；多次执行仍保留失败或未执行事实。
+
+`method` 是执行前声明，报告另列实际检查类型和对象；它不证明动作已执行。不要写“通过”“已恢复”或填测后观察。外部采样未进入本次原生断言时只作未核销说明，不把采样结论塞进 `method/expectation` 冒充实测。旧报告缺说明就保留缺口，不修改冻结快照补文案。
 
 acceptance 已从 scenario 推导计划，默认不重复生成 plan。仅回放入口支持 irRef，须核本次 IR SHA256、stepId、checkIndex 与可选 entryIndex；Source session start 省略 irRef。
 

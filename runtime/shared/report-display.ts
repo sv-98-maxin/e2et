@@ -56,7 +56,7 @@ export function displayData(data: ReportData): ReportData {
         ...testCase.acceptance,
         document: { ...testCase.acceptance.document, scenarios: testCase.acceptance.document.scenarios.map(scenario => ({
           ...safeFields(scenario, ['goal', 'source', 'preconditions', 'actions']),
-          checks: scenario.checks.map(check => safeFields(check, ['expectation'])),
+          checks: scenario.checks.map(check => safeFields(check, ['title', 'method', 'expectation'])),
         })) },
       },
       acceptanceCoverage: testCase.acceptanceCoverage && {

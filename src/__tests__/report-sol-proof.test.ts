@@ -400,7 +400,7 @@ describe('report 真实判定回归（review-r2 反例）', () => {
     expect(json.coverage).toEqual({ plan: null, executed: ['A'], missing: [], unplanned: [] });
   });
 
-  it('覆盖计划、执行、缺失和计划外使用业务标题，不暴露内部 group', async () => {
+  it('覆盖缺口使用业务标题，不暴露内部 group', async () => {
     const id = sid();
     for (const [actionId, group, name, expectedText] of [
       ['a1', 'sprint-42548-618', 'a', '500g'],
@@ -429,14 +429,14 @@ describe('report 真实判定回归（review-r2 反例）', () => {
       unplanned: ['验证计划外补充场景'],
     });
     const dom = renderDom(json);
-    const boundary = dom.el('context').querySelector('.scope-details');
-    expect(boundary.textContent).toContain('验证范围与边界');
-    expect(boundary.textContent).toContain('计划范围');
+    const boundary = dom.el('context').querySelector('.coverage-boundary');
+    expect(boundary.textContent).toContain('覆盖缺口');
     expect(boundary.textContent).toContain('验证审批详情');
     expect(boundary.textContent).toContain('验证计划外补充场景');
-    expect(boundary.textContent).toContain('覆盖计划缺失 1 项');
-    expect(boundary.querySelectorAll('.scope-card')).toHaveLength(4);
-    expect(boundary.querySelectorAll('.coverage-metric')).toHaveLength(4);
+    expect(boundary.textContent).not.toContain('sprint-42548-618');
+    expect(boundary.textContent).not.toContain('sprint-missing-999');
+    expect(boundary.querySelectorAll('.scope-card')).toHaveLength(0);
+    expect(boundary.querySelectorAll('.coverage-metric')).toHaveLength(0);
     expect(boundary.querySelector('.coverage-missing')?.textContent).toContain('验证审批详情');
     expect(boundary.textContent).not.toContain('array');
     expect(dom.el('scenarios').textContent).not.toContain('sprint-42548-618');
@@ -465,8 +465,8 @@ describe('report 真实判定回归（review-r2 反例）', () => {
     }));
     expect(dom.el('boundary').textContent).toContain('Mock 已开启 · 不能作为真实后端落库依据');
     expect(dom.el('context').textContent).toContain('场景阻断 · 截图缺失');
-    const boundary = dom.el('context').querySelector('.scope-details');
-    expect(boundary.textContent).toContain('覆盖计划缺失 1 项');
+    const boundary = dom.el('context').querySelector('.coverage-boundary');
+    expect(boundary.textContent).toContain('覆盖缺口');
     expect(boundary.textContent).toContain('验证审批详情');
 
     const noPlan = renderDom(renderData());
@@ -852,7 +852,7 @@ describe('report 真实判定回归（review-r2 反例）', () => {
     expect(dom.el('case-count').textContent).toContain('1 通过');
     expect(dom.el('case-count').textContent).toContain('1 失败');
     expect(dom.el('cases').querySelectorAll('.case-row')).toHaveLength(2);
-    expect(dom.el('context').textContent).toContain('接口监控');
+    expect(dom.el('case-name').textContent).toContain('接口监控断言');
     expect(checkCards(dom).map(card => card.textContent).join('')).toContain('接口断言');
   });
 

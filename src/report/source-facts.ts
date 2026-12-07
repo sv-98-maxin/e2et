@@ -169,7 +169,10 @@ export function buildSourceFacts(sessionId: string, trace: string, readImage: (f
       id: scenario.id, goal: String(projectReportValue(scenario.goal).value), source: projectReportValue(scenario.source).value as typeof scenario.source,
       preconditions: projectReportValue(scenario.preconditions).value as string[],
       ...(scenario.actions ? { actions: projectReportValue(scenario.actions).value as string[] } : {}),
-      checks: scenario.checks.map(check => ({ id: check.id, expectation: String(projectReportValue(check.expectation).value), ...(check.irRef ? { irRef: check.irRef } : {}) })),
+      checks: scenario.checks.map(check => ({ id: check.id,
+        ...(check.title !== undefined ? { title: String(projectReportValue(check.title).value) } : {}),
+        ...(check.method !== undefined ? { method: String(projectReportValue(check.method).value) } : {}),
+        expectation: String(projectReportValue(check.expectation).value), ...(check.irRef ? { irRef: check.irRef } : {}) })),
     })) },
   } : undefined;
   return { traceEvents: rows.map(row => row.event), traceEventIds, events, images, run,

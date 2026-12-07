@@ -12,6 +12,8 @@ export interface AcceptanceDocument {
     actions?: string[];
     checks: Array<{
       id: string;
+      title?: string;
+      method?: string;
       expectation: string;
       irRef?: { irSha256: string; stepId: string; checkIndex: number; entryIndex?: number };
     }>;
@@ -55,6 +57,9 @@ export function parseAcceptance(input: unknown): { ok: true; data: AcceptanceDoc
     for (const [checkIndex, check] of scenario.checks.entries()) {
       const checkAt = `${at}.checks[${checkIndex}]`;
       if (!record(check) || !idText(check.id) || !displayText(check.expectation)) return invalid(`${checkAt} 的 id 必须无控制符；expectation 允许换行但不能为空`);
+      for (const field of ['title', 'method'] as const) {
+        if (check[field] !== undefined && !displayText(check[field])) return invalid(`${checkAt}.${field} 必须为非空且无禁用控制符的字符串`);
+      }
       if (checks.has(check.id)) return invalid(`${checkAt} 的检查 ID 全局重复：${check.id}`);
       checks.add(check.id);
       if (check.irRef !== undefined) {

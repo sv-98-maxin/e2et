@@ -4,7 +4,7 @@ export const reportClientActions = String.raw`
     selectedEvidence = entry;
     const event = entry.event; selectedCheck = event && event.id;
     const selectedIndex = caseEntries(entry.scope.caseIndex).findIndex(item => item.scope === entry.scope && item.plan?.id === entry.plan?.id && item.event?.id === entry.event?.id);
-    checkRows.forEach((row, index) => { row.classList.toggle('selected', index === selectedIndex); row.setAttribute('aria-pressed', String(index === selectedIndex)); });
+    checkRows.forEach((row, index) => { row.classList.toggle('selected', index === selectedIndex); row.querySelector('.check-open').setAttribute('aria-pressed', String(index === selectedIndex)); });
     get('evidence-tabs').hidden = false;
     renderEvidence(entry, evidenceTab);
   }

@@ -60,7 +60,8 @@ e2et report -s "$sid"
 
 - 经过 SSO 后已回到业务页，继续测试；仍停在登录页时，按[身份恢复](references/setup-auth.md#登录重定向)处理。一次跳转不判业务 `BLOCKED`。
 - 涉及输入时先核[控件是否支持](references/operations.md#输入与控件)。只跳过受阻动作及依赖它的检查，能独立验证的继续跑。
-- 同一检查的动作、断言、截图用同一 group，截图放在断言之后。普通检查直接 assert；需要冻结并逐项核销要求时才用 acceptance。
+- 同一检查的动作、断言、截图用同一 group，截图放在断言之后。普通检查直接 assert；多项业务验收用 [acceptance](references/acceptance.md#可选冻结与逐项核销验收要求)，执行前给每项写短 `title`、具体 `method` 和完整 `expectation`，让报告说明验证什么、怎么验。实际结果由绑定断言生成，不预填成功文案。
+- 报告标题和用例标题写用户能判断的业务结果；session ID、selector、断言实现和视口尺寸放证据或元数据。只有视口本身是验收目标时才在标题里写尺寸。
 - 仅收尾时不补跑页面动作。交付报告的真实 `data.html`、结论和未验证项；用户要保存才 build 并执行一次 `verify --save`。
 
 ## 执行边界
