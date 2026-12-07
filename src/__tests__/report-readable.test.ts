@@ -46,6 +46,51 @@ describe('可读验收清单', () => {
     expect(dom.el('evidence-panel').querySelectorAll('.evidence-check').map(item => item.dataset.eventId)).toEqual(events.map(event => event.id));
     expect(data).toEqual(original);
   });
+  it('原始记录按 actionId 展示完整来源动作返回，同一动作只展示一次且不改报告事实', () => {
+    const data = report([assertion('v1', true), assertion('v2', true)]);
+    const action = data.cases[0].events![0];
+    action.intent = '计算新字段与恢复判据';
+    action.actual = JSON.stringify({ unfixed: true, gitBranch: 'dev', gitHead: 'f20c1a1a', tail: 'x'.repeat(300) });
+    data.cases[0].events!.push({ ...action, id: 'a2', actionId: 'a2', sequence: 10, actual: '无关动作返回' });
+    const original = JSON.stringify(data), dom = renderDom(data);
+    dom.el('checks').querySelector('.check')!.click();
+    dom.el('evidence-tab-raw').click();
+    const panel = dom.el('evidence-panel');
+    const sources = panel.querySelectorAll('.tech-evidence');
+    expect(sources).toHaveLength(1);
+    expect(sources[0].querySelector('summary')!.textContent).toBe('来源动作 a1 · 计算新字段与恢复判据');
+    expect(sources[0].querySelector('pre')!.textContent).toBe(action.actual);
+    expect(panel.textContent).not.toContain('无关动作返回');
+    const raw = JSON.parse(panel.querySelector('.raw-json')!.textContent);
+    expect(raw.events.map((event: ReportEvent) => event.id)).toEqual(['v1', 'v2']);
+    expect(raw.events.every((event: ReportEvent) => event.type === 'assert')).toBe(true);
+    expect(JSON.stringify(data)).toBe(original);
+    expect(dom.payload.cases[0].acceptanceCoverage).toEqual(data.cases[0].acceptanceCoverage);
+  });
+  it('来源动作缺失时原始断言仍能展示，不借用其他用例的同名动作', () => {
+    const data = report([assertion('v1', true, { actionId: 'missing' })]);
+    const other = structuredClone(data.cases[0]);
+    other.id = 'other';
+    other.events = [{ id: 'missing', actionId: 'missing', sequence: 0, type: 'action', kind: 'execute', status: 'pass', executed: true, actual: '其他用例返回' }];
+    data.cases.push(other);
+    const dom = renderDom(data);
+    dom.el('checks').querySelector('.check')!.click();
+    dom.el('evidence-tab-raw').click();
+    expect(dom.el('evidence-panel').textContent).toContain('v1');
+    expect(dom.el('evidence-panel').textContent).not.toContain('其他用例返回');
+    expect(dom.el('evidence-panel').querySelectorAll('.tech-evidence')).toHaveLength(0);
+  });
+  it.each([null, undefined])('来源动作 actual=%s 不崩，null 与未记录分开显示', actual => {
+    const data = report([assertion('v1', true)]);
+    if (actual === null) data.cases[0].events![0].actual = null;
+    const dom = renderDom(data);
+    dom.el('checks').querySelector('.check')!.click();
+    dom.el('evidence-tab-raw').click();
+    const source = dom.el('evidence-panel').querySelector('.tech-evidence')!;
+    expect(source.textContent).toContain('来源动作 a1 · 执行脚本');
+    if (actual === null) expect(source.querySelector('code')!.textContent).toBe('null');
+    else expect(source.querySelector('.value')!.textContent).toBe('未记录动作返回');
+  });
   it('混合失败与后续通过不盖掉失败，未执行不显示伪实测、不计入通过数', () => {
     const data = report([
       assertion('v1', 0, { status: 'fail', resolvedExpected: 1 }),

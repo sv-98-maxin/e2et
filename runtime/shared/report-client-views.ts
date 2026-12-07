@@ -345,7 +345,15 @@ export const reportClientViews = String.raw`
     get('evidence-panel').setAttribute('aria-labelledby', tab === 'image' ? 'evidence-image' : 'evidence-tab-' + tab);
     const root = get('evidence-panel'); root.replaceChildren();
     if (tab === 'raw') {
-      root.append(node('pre', 'raw-json', JSON.stringify({ plan: plan || '未提供独立验收项', events: entry.events.length ? entry.events : '未执行或未绑定' }, null, 2))); return;
+      root.append(node('pre', 'raw-json', JSON.stringify({ plan: plan || '未提供独立验收项', events: entry.events.length ? entry.events : '未执行或未绑定' }, null, 2)));
+      const actions = [...new Set(entry.events.map(event => actionForEvent(scope, event)).filter(Boolean))];
+      actions.forEach(action => {
+        const source = node('details', 'tech-evidence');
+        source.append(node('summary', '', '来源动作 ' + action.id + (action.intent ? ' · ' + action.intent : '')),
+          valueNode(action.actual, has(action, 'actual'), '未记录动作返回', true));
+        root.append(source);
+      });
+      return;
     }
     if (tab === 'image') { renderEvidenceImage(entry); return; }
     if (!entry.events.length) { root.append(node('p', 'empty', '未执行或未绑定；没有实测值，也没有可归属的截图。')); return; }
