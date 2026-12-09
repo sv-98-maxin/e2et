@@ -15,6 +15,8 @@
 
 同一检查的动作和证据带相同 group。完成态图在该组全部动作、断言、capture/诊断之后：
 
+验收对象的业务页面必须是画面主体，并由该页面上的正式 UI 断言证明预期。列表页 fetch 全流程只能说明接口结果，不能当页面端到端通过。接口与 data 断言可以辅助，不能替代页面上的最终结果；截图也不替代正式断言。
+
 ```bash
 e2et page screenshot -s '<sid>' --intent '完成态' --group title
 e2et session stop -s '<sid>'
@@ -48,6 +50,10 @@ req 和 JSON path 从真实动作/返回取得。assert request 的 body/query�
 scenario ID 对应 group，check ID 全局唯一。正式 assert 传 `--check-id title.text` 且 group=title；未绑定项保持未核销。source.kind 可为 user/contract/case/host，至少有 text/ref；预期不能从 actual 反填。CLI 校验并冻结文件，不配置内部快照。
 
 让每个检查回答三件事：`title` 用一句短话说验证点，`method` 说明触发动作和检查对象，`expectation` 保留完整预期。`title/method` 在旧输入中可省，提供时须为非空字符串；多项业务验收在执行前写齐，避免把长技术条件当标题。一个验证点可绑定多条正式断言，报告逐条展示实测；多次执行仍保留失败或未执行事实。
+
+每个原字段条件都要绑定证据，不用派生布尔合并核销。窗口条件使用 assert stable：samples 的时间戳和实际值进入正式断言及报告原始记录；任一失败保留已采历史，不能用最后一次 PASS 覆盖窗口中的 FAIL。只验一个字段不能自动核销自然语言中其他字段。
+
+修复有效性与事故复现分开冻结：修复版的目标条件应 PASS、未修复版相同目标应 FAIL；事故现象被捕获时断言应 PASS，但那是“复现成功”。未修复版本仍恢复时保留“未复现”，不从版本标签编造卡死。
 
 `method` 是执行前声明，报告另列实际检查类型和对象；它不证明动作已执行。不要写“通过”“已恢复”或填测后观察。外部采样未进入本次原生断言时只作未核销说明，不把采样结论塞进 `method/expectation` 冒充实测。旧报告缺说明就保留缺口，不修改冻结快照补文案。
 

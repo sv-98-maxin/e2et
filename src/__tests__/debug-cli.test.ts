@@ -11,7 +11,7 @@ describe('debug CLI 合同', () => {
     expect(json.data.commands.map((command: { subcommand: string }) => command.subcommand)).toEqual([
       'enable', 'trigger', 'state', 'scopes', 'object', 'source', 'resume', 'disable',
     ]);
-    expect(commandDefinitions()).toHaveLength(59);
+    expect(commandDefinitions()).toHaveLength(60);
     expect(commandDefinitions().find(command => command.name === 'report' && command.subcommand === 'annotate')?.args.map(arg => arg.name)).toEqual(['report-facts-json', '--diagnosis']);
   });
 

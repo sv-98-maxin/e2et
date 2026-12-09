@@ -150,6 +150,7 @@ const COMMAND_TABLE: CommandDef[] = [
       { name: '--await-promise', kind: 'flag', description: '等待 Promise resolve（默认关闭，传 --await-promise 开启）' },
       { name: '--group', kind: 'string', description: '显式场景标签，脚本操作完整保留在执行时间线' },
       { name: '--observe', kind: 'flag', description: '只读观测模式：跳过自动截图，减少 I/O 和报告体积' },
+      { name: '--save-as', kind: 'string', description: '保存脱敏后的 JSON 会话快照，跨刷新/导航用 assert data --value-ref 引用' },
     ],
   },
   {
@@ -455,15 +456,30 @@ const COMMAND_TABLE: CommandDef[] = [
   },
   {
     name: 'assert', subcommand: 'data',
-    summary: '断言页面数据（localStorage key 或全局标量）严格等于 JSON 标量；缺失≠null、数字字符串≠数字',
+    summary: '断言页面数据或会话 JSON 快照严格等于 JSON 标量；缺失≠null、数字字符串≠数字',
     args: [
       { name: '-s', kind: 'string', required: true, description: '会话 id' },
       { name: '--local-storage', kind: 'string', description: 'localStorage key（与 --global 互斥）' },
-      { name: '--path', kind: 'string', description: 'JSON dot path（仅 --local-storage，如 record.mode / items.0.id，取标量叶子）' },
+      { name: '--path', kind: 'string', description: 'JSON dot path（用于 --local-storage 或 --value-ref，如 record.mode / items.0.id，取标量叶子）' },
       { name: '--global', kind: 'string', description: '全局变量名（真实 default world 自身标量属性，与 --local-storage 互斥）' },
+      { name: '--value-ref', kind: 'string', description: '实际值来源：会话快照或 capture 变量，与页面来源和 --frame 互斥' },
       { name: '--equals', kind: 'string', required: true, description: '期望 JSON 标量（字符串/数字/boolean/null；空串允许；按 JSON 解析一次）' },
       { name: '--frame', kind: 'string', description: '在指定 iframe 内断言（name/url_contains/selector）' },
       { name: '--group', kind: 'string', description: '步骤分组标签，报告按此折叠' },
+    ],
+  },
+  {
+    name: 'assert', subcommand: 'stable',
+    summary: '在有限时间内重读表达式，所选字段每次严格等于期望才通过；首个失败立即停止并保留历史（Source 报告专用）',
+    args: [
+      { name: '-s', kind: 'string', required: true, description: '会话 id' },
+      { name: '--expression', kind: 'string', required: true, description: '每次采样重新执行的已授权只读表达式，返回 JSON' },
+      { name: '--await-promise', kind: 'flag', description: '等待表达式 Promise resolve' },
+      { name: '--path', kind: 'string', description: 'JSON dot path，省略时返回值本身必须是标量' },
+      { name: '--equals', kind: 'string', required: true, description: '严格等值的 JSON 标量' },
+      { name: '--for', kind: 'string', required: true, description: '持续时长：正整数 + ms/s/m，例如 180s' },
+      { name: '--interval', kind: 'string', required: true, description: '采样间隔，同样带单位，不大于持续时长；最多 1000 个采样' },
+      { name: '--group', kind: 'string', description: '场景标签' },
     ],
   },
   {

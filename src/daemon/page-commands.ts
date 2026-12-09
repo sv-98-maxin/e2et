@@ -17,7 +17,7 @@ import { FrameUnavailableError } from '../browser/frame-view.js';
 import { isValidDotPath, readPageIdentity } from '../browser/page-data.js';
 import { inspectUi } from '../browser/assert.js';
 import { selectConsoleEntries } from '../shared/console.js';
-import { redactText, redactUrl, ensurePrivateDir, scrubValue } from './trace.js';
+import { redactText, redactUrl, ensurePrivateDir } from './trace.js';
 import { e2etRoot } from './session-meta.js';
 import type { DaemonRequest, DaemonResponse } from './protocol.js';
 import type { LifecycleSnapshot } from './session-types.js';
@@ -28,10 +28,10 @@ import type { ActionRunner } from './action-runner.js';
 import type { FlowRecorder } from './flow-recorder.js';
 import { NAV_TIMEOUT_MS, SETTLE_MS, waitForLoad } from './action-waits.js';
 import { requestContext } from '../request-context.js';
+import { readJsonResult } from './json-result.js';
+import type { SessionValues } from './session-values.js';
 
 const NO_FOLLOW = (fs.constants as unknown as Record<string, number>).O_NOFOLLOW ?? 0;
-const RESULT_MAX_BYTES = 100 * 1024;
-const RESULT_PREVIEW_CHARS = 500;
 
 export interface PageCommandsDeps {
   sessionId: string;
@@ -41,6 +41,7 @@ export interface PageCommandsDeps {
   lifecycleSnapshot: () => Readonly<LifecycleSnapshot>;
   runner: ActionRunner;
   flow: FlowRecorder;
+  values: SessionValues;
   trace: (ev: Record<string, unknown>) => void;
 }
 
@@ -282,48 +283,19 @@ export class PageCommands {
     const awaitPromise = req.params?.await_promise === true;
     const group = typeof req.params?.group === 'string' && req.params.group ? req.params.group : undefined;
     const observe = req.params?.observe === true;
-    const action = nt.beginAction('execute', intent, { expression, await_promise: awaitPromise }, { ...(group ? { group } : {}), ...(observe ? { observe } : {}) });
+    const saveAs = req.params?.save_as;
+    if (saveAs !== undefined && (typeof saveAs !== 'string' || !saveAs.trim())) return this.fail(req, 'BAD_REQUEST', '--save-as 变量名必须为非空字符串');
+    const action = nt.beginAction('execute', intent, { expression, await_promise: awaitPromise }, { ...(group ? { group } : {}), ...(observe ? { observe } : {}), ...(typeof saveAs === 'string' ? { saveAs } : {}) });
     if (!action) return this.fail(req, 'BUSY', '已有 action 正在执行');
     try {
-      const result = await cdp.send<{
-        result: { value?: unknown; type?: string; subtype?: string; unserializableValue?: string };
-        exceptionDetails?: { text: string; exception?: { description?: string } };
-      }>('Runtime.evaluate', {
-        expression: `(() => {
-          const value = (0, eval)(${JSON.stringify(expression)});
-          const check = value => {
-            const json = JSON.stringify(value, (_key, v) => {
-              if (['undefined', 'function', 'symbol', 'bigint'].includes(typeof v)
-                || (typeof v === 'number' && !Number.isFinite(v))
-                || (v !== null && typeof v === 'object' && typeof v.then === 'function')) {
-                throw new Error('表达式返回值不可 JSON 序列化；thenable 请显式使用 --await-promise');
-              }
-              return v;
-            });
-            return JSON.parse(json);
-          };
-          return ${awaitPromise} ? Promise.resolve(value).then(check) : check(value);
-        })()`,
-        returnByValue: true, awaitPromise,
-      });
-      requestContext.getStore()?.signal.throwIfAborted();
-      if (result.exceptionDetails) {
-        const message = redactText(result.exceptionDetails.exception?.description || result.exceptionDetails.text);
-        nt.finishAction(action, false, { error: { code: 'EXEC_ERROR', message } });
-        return this.fail(req, 'EXEC_ERROR', message);
-      }
-      const remoteObj = result.result;
-      if (remoteObj.subtype === 'promise' || remoteObj.unserializableValue !== undefined || remoteObj.value === undefined) {
-        const message = `表达式返回值不可 JSON 序列化（type=${remoteObj.type ?? 'unknown'}），请返回 JSON-serializable 值`;
-        nt.finishAction(action, false, { error: { code: 'EXEC_ERROR', message } });
-        return this.fail(req, 'EXEC_ERROR', message);
-      }
-      const truncated = truncateResult(remoteObj.value);
+      const snapshot = await readJsonResult(cdp, expression, awaitPromise);
+      const truncated = snapshot.value;
       const shot = observe ? { startedAt: Date.now(), endedAt: Date.now() } : await this.saveScreenshot(cdp);
       requestContext.getStore()?.signal.throwIfAborted();
       const trace = nt.finishAction(action, true, { execute_result: truncated, screenshot_started_at: shot.startedAt, screenshot_ended_at: shot.endedAt,
         ...(shot.path ? { screenshot_path: shot.path } : {}), ...(shot.error ? { screenshot_error: shot.error } : {}) });
-      return this.ok(req, { ...trace, result: truncated, ...(shot.path ? { screenshot_path: shot.path } : {}), ...(shot.error ? { screenshot_error: shot.error } : {}) });
+      if (typeof saveAs === 'string') this.deps.values.saveSnapshot(saveAs, { ...snapshot, sourceAction: action.id });
+      return this.ok(req, { ...trace, result: truncated, ...(saveAs ? { saved_as: saveAs } : {}), ...(shot.path ? { screenshot_path: shot.path } : {}), ...(shot.error ? { screenshot_error: shot.error } : {}) });
     } catch (e) {
       const signal = requestContext.getStore()?.signal;
       if (signal?.aborted) {
@@ -551,18 +523,6 @@ function redactErrorMessage(e: unknown): string {
 
 async function readIdentity(cdp: import('../browser/daemon-client.js').CdpSession): Promise<{ frame_id: string; loader_id: string; url: string; origin: string } | null> {
   return readPageIdentity(cdp).catch(() => null);
-}
-
-/** page.execute 返回值截断保护：JSON.stringify 后超 100KB 的替换为截断标记对象。 */
-function truncateResult(v: unknown): unknown {
-  const sanitized = scrubValue(v);
-  const json = JSON.stringify(sanitized);
-  if (Buffer.byteLength(json, 'utf8') <= RESULT_MAX_BYTES) return sanitized;
-  return {
-    _truncated: true,
-    original_type: v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v,
-    preview: json.slice(0, RESULT_PREVIEW_CHARS),
-  };
 }
 
 function parseStringList(v: unknown): string[] {

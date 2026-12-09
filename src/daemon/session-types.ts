@@ -14,6 +14,7 @@ export type SessionResult = 'pass' | 'fail' | 'blocked' | 'aborted';
 export interface SessionVar {
   value: string;
   origin: 'literal' | 'generated' | 'captured';
+  snapshot?: import('./json-result.js').JsonSnapshot;
 }
 
 // ── Dialog 策略 ──

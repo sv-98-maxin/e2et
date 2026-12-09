@@ -30,6 +30,11 @@ import { parsePageDataSourceParams } from './page-commands.js';
 import { requestContext } from '../request-context.js';
 import { AcceptanceInputError, acceptanceCheckError, readAcceptanceSnapshot } from '../report/acceptance.js';
 import { readMeta, traceDir } from './session-meta.js';
+import { isValidDotPath, readPageIdentity } from '../browser/page-data.js';
+import { isJsonScalar, readJsonResult, readJsonScalar } from './json-result.js';
+import { sampleStable } from './stable-sampler.js';
+import { validateStableTimes } from '../stable-time.js';
+import { DEFAULT_REQUEST_TIMEOUT_MS } from '../wait-timeout.js';
 
 export interface EvidenceDeps {
   sessionId: string;
@@ -47,6 +52,7 @@ export class EvidenceCommands {
   private assertsTotal = 0;
   private assertsPass = 0;
   private mockInterceptor: MockInterceptor | null = null;
+  private sampling = false;
 
   constructor(private readonly deps: EvidenceDeps) {}
 
@@ -57,6 +63,8 @@ export class EvidenceCommands {
   hasMocked(): boolean {
     return this.mockInterceptor?.hasMocked() === true;
   }
+
+  isSampling(): boolean { return this.sampling; }
 
   async dispose(): Promise<void> {
     try { await this.mockInterceptor?.disable(); } catch { /* 浏览器已断开 */ }
@@ -89,6 +97,7 @@ export class EvidenceCommands {
         throw error;
       }
     }
+    if (req.method === 'assert.stable') return this.assertStable(req);
     if (req.method.startsWith('assert.') && req.method !== 'assert.data') return this.assertCommand(req);
     if (req.method === 'assert.data') return this.assertData(req);
     if (req.method === 'capture.api' || req.method === 'capture.element') return this.capture(req);
@@ -407,6 +416,7 @@ export class EvidenceCommands {
     if (nt.isActionActive()) return this.fail(req, 'BUSY', 'action 执行中，暂不能断言页面数据（观察拒绝中间值）');
     const after = nt.getLastFinishedActionId();
     if (!after) return this.fail(req, 'BAD_REQUEST', 'assert 必须跟在操作命令之后', '先执行 page open 等操作');
+    if (req.params?.value_ref !== undefined) return this.assertSavedData(req, after);
     const parsed = parsePageDataSourceParams(req.params);
     if (!parsed.ok) return this.fail(req, 'BAD_REQUEST', parsed.message);
     const equalsRaw = req.params?.equals;
@@ -459,6 +469,64 @@ export class EvidenceCommands {
       evidence: [{ observation: read.observationId }], observation_ref: read.observationId,
       ...(dataFrameDesc ? { frame: dataFrameDesc } : {}),
     });
+  }
+
+  private async assertSavedData(req: DaemonRequest, after: string): Promise<DaemonResponse> {
+    const params = req.params ?? {};
+    if (typeof params.value_ref !== 'string' || !params.value_ref.trim() || params.local_storage !== undefined || params.global !== undefined || params.frame !== undefined) return this.fail(req, 'BAD_REQUEST', '--value-ref 必须是非空变量名，不能与页面数据源或 --frame 混用');
+    if (params.path !== undefined && (typeof params.path !== 'string' || !isValidDotPath(params.path))) return this.fail(req, 'BAD_REQUEST', '--path 必须是有效 dot path');
+    if (!isJsonScalar(params.equals)) return this.fail(req, 'BAD_REQUEST', '--equals 必须是 JSON 标量');
+    const entry = this.deps.values.getVarEntry(params.value_ref);
+    if (!entry) return this.fail(req, 'BAD_REQUEST', '未定义的变量引用: ' + params.value_ref);
+    const source = { value_ref: params.value_ref, ...(params.path !== undefined ? { path: params.path } : {}) };
+    const expect = { source, equals: scrubValue(params.equals, typeof params.path === 'string' ? params.path.split('.').at(-1) : undefined) };
+    const attempt = { id: `assert_${randomUUID()}`, ts: Date.now(), executed: true, expect };
+    try {
+      const value = readJsonScalar(entry.snapshot ?? { value: entry.value, redactedPaths: [], truncated: false }, params.path as string | undefined);
+      const result = { kind: 'data', expect, actual: value, pass: value.present && value.value === params.equals, replayable: false, evidence: [{ value_ref: params.value_ref, ...(entry.snapshot?.sourceAction ? { source_action: entry.snapshot.sourceAction } : {}) }] };
+      this.recordAssertion(req, attempt, { t: 'assert', after, ...result });
+      return this.ok(req, result);
+    } catch (e) { return this.assertFailure(req, e, after, attempt); }
+  }
+
+  private async assertStable(req: DaemonRequest): Promise<DaemonResponse> {
+    const cdp = this.page.activeCdp(), nt = this.nt;
+    if (!cdp || !nt) return this.fail(req, 'NOT_READY', '浏览器会话未就绪');
+    if (this.stopped()) return this.fail(req, 'STOPPING', '会话正在停止');
+    if (nt.isActionActive() || this.sampling) return this.fail(req, 'BUSY', '动作或采样正在执行');
+    const after = nt.getLastFinishedActionId();
+    if (!after) return this.fail(req, 'BAD_REQUEST', 'assert 必须跟在操作命令之后');
+    const params = req.params ?? {};
+    if (typeof params.expression !== 'string' || !params.expression.trim() || params.value_ref !== undefined || params.local_storage !== undefined || params.global !== undefined || params.frame !== undefined) return this.fail(req, 'BAD_REQUEST', 'stable 必须用 --expression 重读实时来源，不支持静态变量或页面数据源 flags');
+    if (params.path !== undefined && (typeof params.path !== 'string' || !isValidDotPath(params.path))) return this.fail(req, 'BAD_REQUEST', '--path 必须是有效 dot path');
+    if (!isJsonScalar(params.equals)) return this.fail(req, 'BAD_REQUEST', '--equals 必须是 JSON 标量');
+    let times: { forMs: number; intervalMs: number };
+    try { times = validateStableTimes(params.for_ms, params.interval_ms); }
+    catch (e) { return this.fail(req, 'BAD_REQUEST', (e as Error).message); }
+    const source = { expression: params.expression, await_promise: params.await_promise === true, ...(params.path !== undefined ? { path: params.path } : {}) };
+    const expect = { source: scrubValue(source), equals: scrubValue(params.equals, typeof params.path === 'string' ? params.path.split('.').at(-1) : undefined), for_ms: times.forMs, interval_ms: times.intervalMs };
+    const attempt = { id: `assert_${randomUUID()}`, ts: Date.now(), executed: true, expect };
+    const context = requestContext.getStore();
+    context?.onProgress(Date.now() + times.forMs + DEFAULT_REQUEST_TIMEOUT_MS);
+    this.sampling = true;
+    try {
+      const identity = await readPageIdentity(cdp);
+      const nav = nt.currentNav();
+      const checkContext = async (): Promise<void> => {
+        const current = await readPageIdentity(cdp);
+        if (this.stopped() || this.page.activeCdp() !== cdp || nt.isActionActive() || nt.getLastFinishedActionId() !== after || nt.currentNav() !== nav || current.frame_id !== identity.frame_id || current.loader_id !== identity.loader_id || current.url !== identity.url) throw Object.assign(new Error('采样期间页面上下文变化，不能拼接不同页面的历史'), { code: 'STALE_CONTEXT' });
+      };
+      const actual = await sampleStable(times, params.equals, async () => {
+        await checkContext();
+        const snapshot = await readJsonResult(cdp, params.expression as string, params.await_promise === true);
+        await checkContext();
+        return readJsonScalar(snapshot, params.path as string | undefined);
+      }, context?.signal);
+      const result = { kind: 'stable', expect, actual, pass: actual.pass, replayable: false, evidence: [{ samples: actual.samples }] };
+      this.recordAssertion(req, attempt, { t: 'assert', after, ...result, ...(actual.error ? { error: actual.error, status: 'error' } : {}) });
+      return actual.error ? this.fail(req, actual.error.code, actual.error.message) : this.ok(req, result);
+    } catch (e) { return this.assertFailure(req, e, after, attempt); }
+    finally { this.sampling = false; }
   }
 
   // ── capture ──

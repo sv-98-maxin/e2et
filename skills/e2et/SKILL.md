@@ -42,7 +42,8 @@ E2ET_AUTH_STATE="$task_state" e2et session start --auth imported --browser manag
 从启动结果取 `data.session_id` 作为 `sid`；`url`、`expected` 来自任务。
 
 ```bash
-e2et page open -s "$sid" "$url" --intent '打开待测页面' --group title
+e2et page open -s "$sid" "$url" --intent '打开待测页面并等标题出现' --group title \
+  --wait-text "$expected" --wait-timeout-ms 30000
 e2et page state -s "$sid"
 ```
 
@@ -63,8 +64,48 @@ e2et report -s "$sid"
 - 经过 SSO 后已回到业务页，继续测试；仍停在登录页时，按[身份恢复](references/setup-auth.md#登录重定向)处理。一次跳转不判业务 `BLOCKED`。
 - 涉及输入时先核[控件是否支持](references/operations.md#输入与控件)。只跳过受阻动作及依赖它的检查，能独立验证的继续跑。
 - 同一检查的动作、断言、截图用同一 group，截图放在断言之后。普通检查直接 assert；多项业务验收用 [acceptance](references/acceptance.md#可选冻结与逐项核销验收要求)，执行前给每项写短 `title`、具体 `method` 和完整 `expectation`，让报告说明验证什么、怎么验。实际结果由绑定断言生成，不预填成功文案。
+- **验收对象的页面必须是截图的画面主体，并有该页面上的正式 UI 断言。** 全程停在列表页或其他无关页用 fetch 打接口，只能交付接口验证，不能声称页面端到端通过。data/API 的 PASS 不替代文本、字段、可见性等页面结果。
+- **不要用 sleep 抢页面时机。** 触发动作直接挂 `--wait-text` 与 `--wait-timeout-ms`；请求结束、DOM 安静不等于目标状态已出现。瞬时状态先等正确文案出现，再立即断言与截图；不得先做其他探查再回来找瞬时文案。
 - 报告标题和用例标题写用户能判断的业务结果；session ID、selector、断言实现和视口尺寸放证据或元数据。只有视口本身是验收目标时才在标题里写尺寸。
 - 仅收尾时不补跑页面动作。交付报告的真实 `data.html`、结论和未验证项；用户要保存才 build 并执行一次 `verify --save`。
+
+瞬时恢复面板示例（文案和 URL 取本次任务实际预期）：
+
+```bash
+e2et page refresh -s "$sid" --intent '触发并等恢复面板' --group recovery \
+  --wait-text '正在恢复' --wait-timeout-ms 30000
+e2et assert text -s "$sid" '正在恢复' --group recovery
+e2et page screenshot -s "$sid" --intent '恢复面板可见态' --group recovery
+```
+
+等待与断言是两次读取，文案可能在中间消失。选择任务真正关心且能持续观察的信号；无法取到瞬时证据就保留缺口，不重发写操作，也不把“后来不见了”断言成业务故障。
+
+## 原字段、跨刷新与时间窗口
+
+- 断言绑定原始字段，如 branch、commit、status；每个独立预期都绑定正式断言。同一 check 写了三个条件，只验两个不算验齐。原始 ready/retryable 等布尔字段可以断言；不要用 `!!`、`===true`、`every` 等派生布尔抹掉缺失或替代多个原字段，派生结论只用于 summary。
+- `window.*` 刷新/导航就丢。跨刷新优先 `page execute --save-as <name>` 保存脱敏后的 JSON 会话快照，再 `assert data --value-ref <name> [--path a.b] --equals <标量>`。也可用目标站点 localStorage，但注明它是测试中间值、可能跨会话残留。快照只证明读取时的值，不是刷新后的新状态。
+- execute 返回对象/数组或 JSON 标量；不要先 `JSON.stringify`，否则保存的是字符串，不能取对象路径。引用来源被脱敏或截断时保留错误，不拿掩码冒充有效原字段。变量在会话结束后失效。
+- 持续 N 秒每 M 秒都满足，用 `assert stable` 重读实时来源，不手写 sleep/for 循环，不对静态快照重复判值。每次采样由正式断言保留时间戳和原值；任一次不满足立即 FAIL。细节见[交互手册](references/operations.md#跨刷新快照与不变量采样)。
+
+```bash
+e2et page execute -s "$sid" 'fetch("/api/tasks/42").then(r => r.json())' \
+  --await-promise --save-as before --intent '记录动作前原始任务'
+e2et assert data -s "$sid" --value-ref before --path data.status --equals queued
+e2et assert stable -s "$sid" \
+  --expression 'fetch("/api/tasks/42").then(r => r.json())' --await-promise \
+  --path data.status --equals running --for 180s --interval 20s --group task-lifecycle
+```
+
+接口路径、字段和期望由任务提供。采样只证明所选字段在采样时刻满足条件，不证明间隔内从没跳变，也不替代页面验收。快照与脚本采样用于 Source 原生报告，不新增 IR 回放能力。
+
+## 先声明测试类型，再解释 PASS
+
+| 场景 | 预期与结论 |
+|---|---|
+| 验证修复有效性 | 相同触发、条件与修复目标下，修复版应 PASS；未修复版在被修复的条件上应 FAIL。无关条件可以 PASS；基线没有触发目标故障就保留未证实，不能硬造反例。 |
+| 复现事故现象 | 预期写成用户可见的故障与必要时间窗口。捕获卡死/报错的断言应 PASS，只表示复现成功。中途恢复或判据不满足则 FAIL/未复现；不把它改写成复现成功。 |
+
+两类场景使用独立 acceptance/group。版本或字段缺失不自动等于用户会卡死；故障复现的 PASS 不等于业务正常。采样失败后保留历史与实际终态，不能改预期或漏掉失败样本凑 PASS。
 
 ## 执行边界
 

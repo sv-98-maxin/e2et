@@ -5,6 +5,7 @@
  */
 import type { ActionValue } from './network-trace.js';
 import type { SessionVar, AssertValueSourceResult } from './session-types.js';
+import type { JsonSnapshot } from './json-result.js';
 
 export class SessionValues {
   private readonly sessionVars = new Map<string, SessionVar>();
@@ -23,6 +24,10 @@ export class SessionValues {
   /** 写入变量 */
   setVar(name: string, entry: SessionVar): void {
     this.sessionVars.set(name, entry);
+  }
+
+  saveSnapshot(name: string, snapshot: JsonSnapshot): void {
+    this.setVar(name, { value: typeof snapshot.value === 'string' ? snapshot.value : JSON.stringify(snapshot.value), origin: 'captured', snapshot });
   }
 
   /** 变量是否存在 */

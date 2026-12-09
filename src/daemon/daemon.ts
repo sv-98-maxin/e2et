@@ -160,8 +160,8 @@ export async function runDaemon(sessionId: string, opts: DaemonOptions): Promise
         };
         const route = (r: DaemonRequest): Promise<DaemonResponse> => {
           if (r.method === 'stop') {
-            if (runtime.networkTrace.isActionActive()) {
-              return Promise.resolve({ id: r.id, ok: false, error: { code: 'BUSY', message: 'action 执行中，暂不能停止会话' } });
+            if (runtime.networkTrace.isActionActive() || runtime.evidence.isSampling()) {
+              return Promise.resolve({ id: r.id, ok: false, error: { code: 'BUSY', message: 'action 或采样执行中，暂不能停止会话' } });
             }
             return lifecycle.stop('pass', 10_000, true).then((result) => ({ id: r.id, ok: true, data: { session_id: sessionId, result } }));
           }
@@ -368,7 +368,7 @@ function assembleOwners(
   });
   const pageCommands = new PageCommands({
     sessionId, page, observers: lazyObservers, networkTrace: lazyTrace,
-    lifecycleSnapshot: lifecyclePorts.snapshot, runner, flow,
+    lifecycleSnapshot: lifecyclePorts.snapshot, runner, flow, values,
     trace: (event) => { try { appendTraceEvent(sessionId, event); } catch { /* trace 已结束 */ } },
   });
   const debug = new DebugSession({ sessionId, page, browserSource, actionActive: () => trace.isActionActive(),

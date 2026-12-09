@@ -5,6 +5,7 @@ import { isValidDotPath, type PageDataSource } from '../browser/page-data.js';
 import { parseValue } from '../browser/assert.js';
 import { parseWaitTimeoutMs, DEFAULT_REQUEST_TIMEOUT_MS, DEFAULT_WAIT_TIMEOUT_MS } from '../wait-timeout.js';
 import { emitOk, emitError, EXIT_USAGE, EXIT_VALIDATION, EXIT_ENV, type Deps } from './context.js';
+import { validateStableTimes } from '../stable-time.js';
 
 /** 从 parseArgs 结果提取操作命令公共参数，转成 daemon 端字段名。 */
 export function collectCommon(values: Record<string, string>): Record<string, unknown> {
@@ -63,6 +64,10 @@ export function parseEqualsScalar(raw: string): { ok: true; value: string | numb
 
 /** 统一 daemon 调用：会话查找 → socket 连接 → 请求 → 错误映射。 */
 export async function callDaemon(d: Deps, id: string, method: string, params: Record<string, unknown>): Promise<number> {
+  if (method === 'assert.stable') {
+    try { validateStableTimes(params.for_ms, params.interval_ms); }
+    catch (e) { return emitError(d, 'USAGE', (e as Error).message, undefined, EXIT_USAGE); }
+  }
   const hasWait = !!(params.wait_api || params.wait_element || params.wait_gone || params.wait_text || params.wait_url);
   if (params.wait_timeout_ms !== undefined) {
     let budget: number | undefined;
@@ -97,7 +102,7 @@ export async function callDaemon(d: Deps, id: string, method: string, params: Re
   try {
     const customBudget = typeof params.wait_timeout_ms === 'number' ? params.wait_timeout_ms : undefined;
     const budget = customBudget ?? (hasWait ? DEFAULT_WAIT_TIMEOUT_MS : undefined);
-    const requestTimeoutMs = budget !== undefined ? budget + DEFAULT_REQUEST_TIMEOUT_MS : DEFAULT_REQUEST_TIMEOUT_MS;
+    const requestTimeoutMs = method === 'assert.stable' ? Number(params.for_ms) + 2 * DEFAULT_REQUEST_TIMEOUT_MS : budget !== undefined ? budget + DEFAULT_REQUEST_TIMEOUT_MS : DEFAULT_REQUEST_TIMEOUT_MS;
     const data = await client.request(method, params, { requestTimeoutMs });
     return emitOk(d, data);
   } catch (e) {

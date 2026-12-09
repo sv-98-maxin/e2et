@@ -3,6 +3,8 @@ import { emitError, EXIT_USAGE, EXIT_VALIDATION, type Deps } from './context.js'
 import { parseArgs } from './args.js';
 import { commandDefinitions } from './commands.js';
 import { callDaemon, parsePageDataSourceFlags, parseEqualsScalar } from './daemon-call.js';
+import { isValidDotPath } from '../browser/page-data.js';
+import { parseStableDuration, validateStableTimes } from '../stable-time.js';
 
 function getArgs(name: string, sub?: string) {
   return commandDefinitions().find((c) => c.name === name && c.subcommand === sub)?.args ?? [];
@@ -10,7 +12,7 @@ function getArgs(name: string, sub?: string) {
 
 export async function handleAssert(d: Deps, argv: string[]): Promise<number> {
   const sub = argv[0];
-  const valid = ['api', 'request', 'text', 'visibility', 'table-row', 'field', 'url', 'data', 'style', 'element', 'console'];
+  const valid = ['api', 'request', 'text', 'visibility', 'table-row', 'field', 'url', 'data', 'stable', 'style', 'element', 'console'];
   if (!sub || !valid.includes(sub)) {
     if (sub === 'toast') return emitError(d, 'RETIRED', 'assert toast 已退役，请使用 assert text --scope toast', undefined, 2);
     return emitError(d, 'USAGE', `assert 未知子命令: ${sub ?? '空'}`, valid.join('|'), EXIT_USAGE);
@@ -20,7 +22,24 @@ export async function handleAssert(d: Deps, argv: string[]): Promise<number> {
   if (errors.length) return emitError(d, 'USAGE', errors.join('; '), undefined, EXIT_USAGE);
   const sid = values['-s'];
   if (!sid) return emitError(d, 'USAGE', '缺 -s 会话 id', undefined, EXIT_USAGE);
-  if (sub === 'data') {
+  if (sub === 'data' || sub === 'stable') {
+    if (sub === 'stable' || values['--value-ref'] !== undefined) {
+      if (values['--path'] !== undefined && !isValidDotPath(values['--path'])) return emitError(d, 'USAGE', '--path 必须是有效 dot path', undefined, EXIT_USAGE);
+      if (values['--local-storage'] !== undefined || values['--global'] !== undefined || values['--frame'] !== undefined || sub === 'data' && !values['--value-ref']?.trim()) return emitError(d, 'USAGE', '会话变量来源不能与页面来源或 frame 混用，变量名不能为空', undefined, EXIT_USAGE);
+      const equals = parseEqualsScalar(values['--equals'] ?? '');
+      if (!equals.ok) return emitError(d, 'USAGE', equals.message, undefined, EXIT_USAGE);
+      const params: Record<string, unknown> = { equals: equals.value };
+      if (values['--path'] !== undefined) params.path = values['--path'];
+      if (sub === 'stable') {
+        try {
+          const times = validateStableTimes(parseStableDuration(values['--for']), parseStableDuration(values['--interval']));
+          Object.assign(params, { expression: values['--expression'], await_promise: values['--await-promise'] === 'true', for_ms: times.forMs, interval_ms: times.intervalMs });
+        } catch (e) { return emitError(d, 'USAGE', (e as Error).message, undefined, EXIT_USAGE); }
+      } else params.value_ref = values['--value-ref'];
+      if (values['--group'] !== undefined) params.group = values['--group'];
+      if (values['--check-id'] !== undefined) params.check_id = values['--check-id'];
+      return callDaemon(d, sid, 'assert.' + sub, params);
+    }
     const parsed = parsePageDataSourceFlags(values);
     if (!parsed.ok) return emitError(d, 'USAGE', parsed.message, undefined, EXIT_USAGE);
     const equals = parseEqualsScalar(values['--equals'] ?? '');

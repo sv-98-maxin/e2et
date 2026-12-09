@@ -10,7 +10,7 @@ e2et page click -s '<sid>' 'role=button:搜索' --intent '搜索' --group search
 
 target 是位置参数。frame 内先 `page state --frame '<name|url_contains|selector>'`，再用显式 target 和同一 `--frame`，不用主文档 `[N]`。新 tab 从 state 的 tabs 选择 `switch-tab`；同 tab 导航可在触发动作上挂 `--wait-url`。
 
-动作自带 settle；明确完成条件用该动作的 `--wait-api/element/gone/text/url`，预算用 `--wait-timeout-ms`，至少配一个条件。请求完成不等于页面业务成功，仍核预期。
+动作自带 settle；明确完成条件用该动作的 `--wait-api/element/gone/text/url`，预算用 `--wait-timeout-ms`，至少配一个条件。open/refresh 同样支持。不要用 sleep 抢页面时机；请求完成不等于页面业务成功，仍核预期。瞬时状态按主 SKILL 的“等出现 → 立即断言 → 截图”执行，无法取到则保留证据缺口。
 
 ## 输入与控件
 
@@ -35,5 +35,28 @@ e2et assert field -s '<sid>' '名称' --value-ref runValue --group name
 单引号保留模板给 CLI，不让 shell 展开。模板支持 `${ts}/${rand6}/${random}/${date:YYYY-MM-DD}`；fill/type 的空串是位置占位，引用覆盖实际输入。响应值可用 `capture api '<req>' '<json-path>' --as '<变量>'` 捕获。
 
 text/field、api 的 expect、request 的 body/query 支持字面量、value-ref、value-from-action 三选一；api header 仅字面量，assert data 仅 equals。枚举、已有 ID 和查询值不擅加随机后缀。
+
+## 跨刷新快照与不变量采样
+
+`page execute --save-as <name>` 保存本次成功执行的 JSON 结果，包含 `--await-promise`。它与 capture/输入变量共用会话命名空间，同名成功保存会覆盖；执行异常或取消不覆盖旧快照。响应、trace 与变量沿用同一脱敏/100KB 截断结果，不保存被脱敏字段的原文。截图失败仍沿用 execute 现有成功结果合同。
+
+`assert data --value-ref <name> [--path a.b] --equals <JSON标量>` 的 value-ref 是**实际值来源**；其他断言中的 value-ref 仍是期望来源。capture 的字符串变量也可不带 path 直接读取。与 local-storage/global/frame 互斥，path 为 dot path，缺失不等于 null、字符串数字不等于数字。脱敏路径和截断快照拒绝作通过证据；无关未脱敏字段仍可读。返回 JSON 字符串不自动再解析。
+
+```bash
+e2et page execute -s '<sid>' 'fetch("/api/records/42").then(r => r.json())' --await-promise --save-as record --intent '记录原始字段'
+e2et page refresh -s '<sid>' --intent '刷新记录页' --wait-text '记录详情' --wait-timeout-ms 30000
+e2et assert data -s '<sid>' --value-ref record --path data.status --equals draft
+```
+
+`assert stable -s <sid> --expression <只读表达式> [--await-promise] [--path a.b] --equals <JSON标量> --for <时长> --interval <时长> [--group <组>] [--check-id <检查>]` 每次重新执行来源表达式。0 时刻立即采样，按目标时间调度，窗口末端补最后一次；任一不等或缺失立即 FAIL，读取错误、取消或页面上下文变化停止并保留已有历史。运行期间 stop 返回 BUSY；取消的历史落盘后再 stop。
+
+```bash
+e2et assert stable -s '<sid>' --expression 'fetch("/api/tasks/42").then(r => r.json())' --await-promise \
+  --path data.status --equals running --for 180s --interval 20s --group task-lifecycle
+```
+
+时长为正整数加 ms/s/m；interval 不大于 for，最多 1000 个采样，历史超过 1MB 则停止并留错误。来源必须是本次已授权的读取，不能轮询写操作或返回不更新的测试快照。历史含实际时间戳、elapsed_ms、present/value；离散采样不证明两次采样之间没有跳变。多个独立字段都需要各自证据，单字段 PASS 不能核销整个复合预期。
+
+快照引用与 stable 用于 Source 原生报告，不能作为新增 IR 脚本回放能力。窗口 PASS/FAIL 仍读 data.pass，命令退出 0 不代表通过。
 
 `page execute` 的脚本输出不是正式 assert，脚本动作不算原生输入，也不能映射到 IR。mock 改变请求来源，需标明模拟；使用过 mock add 的会话不能落库。

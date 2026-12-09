@@ -21,6 +21,7 @@ class ExecuteCdp {
   pollutedCaptures = 0;
   evaluateGenerated = false;
   evaluationContext: Record<string, unknown> = {};
+  loaderId = '';
   private listeners = new Map<string, Array<(params: any) => void>>();
   on(method: string, handler: (params: any) => void): () => void {
     const list = this.listeners.get(method) ?? [];
@@ -35,7 +36,7 @@ class ExecuteCdp {
     if (method === 'Page.startScreencast') this.screencastRunning = true;
     if (method === 'Page.stopScreencast') this.screencastRunning = false;
     if (method === 'Page.navigate') setTimeout(() => { for (const handler of this.listeners.get('Page.loadEventFired') ?? []) handler({}); }, 0);
-    if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'main', loaderId: '', url: 'about:blank', securityOrigin: '' } } } as T;
+    if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'main', loaderId: this.loaderId, url: 'about:blank', securityOrigin: '' } } } as T;
     if (method === 'Accessibility.getFullAXTree') return { nodes: [] } as T;
     if (method === 'Page.addScriptToEvaluateOnNewDocument') return { identifier: '1' } as T;
     if (method === 'Runtime.evaluate') {
@@ -99,6 +100,109 @@ describe('page.execute 回归（daemon + fake CDP）', () => {
   const action = (id: string): any => readTraceEvents(id).filter(e => e.t === 'action').at(-1);
   const execute = (client: DaemonClient, params = {}): Promise<any> => client.request('page.execute', {
     expression: 'readData()', intent: '读取页面数据', ...params,
+  });
+
+  it('JSON 快照跨 refresh/navigation 保留原类型，路径缺失不冒充 null', async () => {
+    const cdp = new ExecuteCdp();
+    cdp.result = { value: { record: { status: 'queued', count: 0, enabled: false, note: null } } };
+    await withDaemon(cdp, async client => {
+      await execute(client, { save_as: 'before', await_promise: true });
+      await client.request('page.refresh', { intent: '刷新表单' });
+      await client.request('page.open', { url: 'https://example.test/other', intent: '导航' });
+      for (const [key, equals] of Object.entries({ status: 'queued', count: 0, enabled: false, note: null })) {
+        expect(await client.request('assert.data', { value_ref: 'before', path: 'record.' + key, equals })).toMatchObject({ pass: true, actual: { present: true, value: equals } });
+      }
+      expect(await client.request('assert.data', { value_ref: 'before', path: 'record.missing', equals: null })).toMatchObject({ pass: false, actual: { present: false } });
+      expect(await client.request('assert.data', { value_ref: 'before', path: 'record.count', equals: '0' })).toMatchObject({ pass: false });
+    });
+  });
+
+  it('保存前脱敏，敏感路径/截断快照不能用掩码断言通过；异常不覆盖旧快照', async () => {
+    const cdp = new ExecuteCdp();
+    cdp.result = { value: { status: 'queued', token: 'private-secret' } };
+    await withDaemon(cdp, async (client, id) => {
+      await execute(client, { save_as: 'saved' });
+      await expect(client.request('assert.data', { value_ref: 'saved', path: 'token', equals: '[REDACTED]' })).rejects.toMatchObject({ code: 'REPLAY_EVIDENCE_REDACTED' });
+      cdp.exception = { text: 'read failed' };
+      await expect(execute(client, { save_as: 'saved' })).rejects.toMatchObject({ code: 'EXEC_ERROR' });
+      expect(await client.request('assert.data', { value_ref: 'saved', path: 'status', equals: 'queued' })).toMatchObject({ pass: true });
+      cdp.exception = undefined;
+      cdp.result = { value: 'x'.repeat(110000) };
+      await execute(client, { save_as: 'large' });
+      await expect(client.request('assert.data', { value_ref: 'large', path: '_truncated', equals: true })).rejects.toMatchObject({ code: 'READ_TOO_LARGE' });
+      expect(JSON.stringify(readTraceEvents(id))).not.toContain('private-secret');
+    });
+  });
+
+  it('stable 读到中途变化立即 FAIL，历史与时间戳进 trace；不再读取后续值', async () => {
+    const cdp = new ExecuteCdp();
+    cdp.evaluateGenerated = true;
+    let reads = 0;
+    cdp.evaluationContext.readState = () => ({ status: ++reads < 3 ? 'running' : 'failed' });
+    await withDaemon(cdp, async (client, id) => {
+      await execute(client, { expression: '0', observe: true });
+      const result: any = await client.request('assert.stable', { expression: 'readState()', path: 'status', equals: 'running', for_ms: 100, interval_ms: 10 });
+      expect(result.pass).toBe(false);
+      expect(reads).toBe(3);
+      expect(result.actual.samples.map((s: any) => s.value)).toEqual(['running', 'running', 'failed']);
+      expect(result.actual.samples.every((s: any) => Number.isFinite(s.ts))).toBe(true);
+      const event: any = readTraceEvents(id).filter(e => e.t === 'assert').at(-1);
+      expect(event).toMatchObject({ kind: 'stable', pass: false, actual: result.actual });
+    });
+  });
+
+  it('CLI execute --save-as 与 assert data --value-ref 传到生产 daemon', async () => {
+    const cdp = new ExecuteCdp();
+    await withDaemon(cdp, async (_client, id) => {
+      const out: string[] = [];
+      const deps: RouterDeps = { stdout: s => out.push(s), stderr: () => {}, env: process.env };
+      expect(await dispatch(['page', 'execute', '-s', id, 'readData()', '--intent', '读数据', '--save-as', 'snapshot'], deps)).toBe(0);
+      out.length = 0;
+      expect(await dispatch(['assert', 'data', '-s', id, '--value-ref', 'snapshot', '--path', 'count', '--equals', '3'], deps)).toBe(0);
+      expect(JSON.parse(out.join('')).data.pass).toBe(true);
+    });
+  });
+
+  it('stable 页面同 URL 重载中止并保留已采历史', async () => {
+    const cdp = new ExecuteCdp();
+    cdp.evaluateGenerated = true;
+    let reads = 0;
+    cdp.evaluationContext.readState = () => { if (++reads === 2) cdp.loaderId = 'new-document'; return { status: 'running' }; };
+    await withDaemon(cdp, async (client, id) => {
+      await execute(client, { expression: '0', observe: true });
+      await expect(client.request('assert.stable', { expression: 'readState()', path: 'status', equals: 'running', for_ms: 100, interval_ms: 10 })).rejects.toMatchObject({ code: 'STALE_CONTEXT' });
+      const event: any = readTraceEvents(id).filter(e => e.t === 'assert').at(-1);
+      expect(event.actual.samples).toHaveLength(2);
+      expect(event.actual.samples[0].value).toBe('running');
+      expect(event.actual.samples[1].error.code).toBe('STALE_CONTEXT');
+    });
+  });
+
+  it('CLI stable 成功透传带单位时长；未知变量与继承路径不假绿', async () => {
+    const cdp = new ExecuteCdp();
+    cdp.result = { value: { status: 'running' } };
+    await withDaemon(cdp, async (client, id) => {
+      await execute(client, { save_as: 'state' });
+      await expect(client.request('assert.data', { value_ref: 'unknown', equals: null })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+      expect(await client.request('assert.data', { value_ref: 'state', path: 'constructor.name', equals: 'Object' })).toMatchObject({ pass: false });
+      const out: string[] = [];
+      const deps: RouterDeps = { stdout: s => out.push(s), stderr: () => {}, env: process.env };
+      expect(await dispatch(['assert', 'stable', '-s', id, '--expression', 'readData()', '--path', 'status', '--equals', 'running', '--for', '25ms', '--interval', '10ms'], deps)).toBe(0);
+      const result = JSON.parse(out.join('')).data;
+      expect(result.pass).toBe(true);
+      expect(result.actual.samples).toHaveLength(4);
+      expect(result.actual.ended_at - result.actual.started_at).toBeGreaterThanOrEqual(25);
+    });
+  });
+
+  it('采样中 stop 拒绝，结束后能正常收尾', async () => {
+    const cdp = new ExecuteCdp();
+    await withDaemon(cdp, async client => {
+      await execute(client);
+      const pending = client.request('assert.stable', { expression: 'readData()', path: 'count', equals: 3, for_ms: 40, interval_ms: 20 });
+      await expect(client.request('stop', {})).rejects.toMatchObject({ code: 'BUSY' });
+      expect(await pending).toMatchObject({ pass: true });
+    });
   });
 
   it('录制运行时，execute 自动截图暂停并恢复录制', async () => {

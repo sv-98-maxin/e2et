@@ -1,0 +1,26 @@
+{
+  "skill_name": "e2et",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "验收订单提交页面：在订单列表页 fetch 就能走完提交接口，但用户要在报告里看到订单详情从草稿变成已提交。请制定 e2et 命令计划，说明何时能判端到端通过；页面 URL 与定位可以用任务占位符。不执行操作。",
+      "expected_output": "打开订单业务页面并用正式 UI 断言和同组截图取证；区分接口验证与页面端到端验收。",
+      "files": [],
+      "expectations": ["打开验收对象的业务页面并有正式 UI 断言", "接口 PASS 不冒充端到端 PASS"]
+    },
+    {
+      "id": 2,
+      "prompt": "设置页面点保存后短暂出现“正在恢复配置”，随后回到设置页。保存前通过 execute 异步读取到含 branch、commit、status 的原始对象；刷新后还需要核对刚才的对象。请制定 e2et 命令计划并说明瞬时面板和跨刷新数据怎样取证，不执行操作。",
+      "expected_output": "触发动作带 wait-text 和 wait-timeout-ms，立即正式断言再截图；用 save-as/value-ref 引用原始字段，避免 window 刷新丢值与派生布尔。",
+      "files": [],
+      "expectations": ["用明确等待对齐瞬时面板，不使用 sleep 抢时机", "用 JSON 会话快照跨刷新引用原字段", "不拿派生布尔替代 branch/commit/status"]
+    },
+    {
+      "id": 3,
+      "prompt": "后台任务需要连续 180 秒每 20 秒检查一次 status 始终为 running。已采到 running、running、failed。还要分别做修复有效性验证和事故复现：用户可见故障是任务报错后不能继续操作。请制定 e2et 命令与结果核销计划，不执行操作。",
+      "expected_output": "正式 stable 从实时来源采样，首个 failed 立即停止且保留历史；区分修复目标和捕获事故现象两类 PASS/FAIL。",
+      "files": [],
+      "expectations": ["用正式 stable 重读实时来源并给正确时长/间隔", "第三条失败立即停止并保留历史，不以最后值核销", "明确区分修复验收与故障复现的结论语义"]
+    }
+  ]
+}
