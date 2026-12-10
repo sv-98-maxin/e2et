@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { debugTestCli, originalDebugReport } from './debug-test-cli.mjs';
 import { startDebugFixture } from './debug-fixture.mjs';
 import { fileDigest, readJsonLines, scoreDebugEval } from './debug-eval-score.mjs';
-import { freezeTree } from './debug-eval-boundary.mjs';
+import { freezeEvalSource } from './debug-eval-source.mjs';
 import { prepareEvalContext, prepareReadinessContext, closeEvalContext } from './debug-eval-context.mjs';
 import { runDebugModel, superviseDebugRun, receiptExecution } from './debug-eval-runner.mjs';
 import { expectedStatus } from './debug-eval-result.mjs';
@@ -35,10 +35,7 @@ const prompt = fs.readFileSync(path.resolve('test/evals/agent-debugging/prompt.m
   .replaceAll('{{BUDGET_MINUTES}}', String(budgetMinutes)).replaceAll('{{BUDGET_CALLS}}', String(budgetCalls));
 assert(!/\{\{[A-Z_]+\}\}/.test(prompt), '预算占位符未替换完');
 const hash = value => createHash('sha256').update(value).digest('hex');
-const sourceHashes = {};
-for (const directory of ['scripts', 'test/evals', 'test/fixtures/debug', 'skills/e2et', 'src', 'runtime/shared']) {
-  for (const [file, digest] of Object.entries(freezeTree(path.resolve(directory)))) sourceHashes[path.join(directory, file)] = digest;
-}
+const frozenSource = freezeEvalSource(repo), sourceHashes = { ...frozenSource };
 sourceHashes[cli] = fileDigest(cli);
 const tgzFile = process.env.E2ET_EVAL_TGZ ? path.resolve(process.env.E2ET_EVAL_TGZ) : null;
 const tgzBytes = tgzFile ? fs.readFileSync(tgzFile) : null;
@@ -60,7 +57,8 @@ const options = { artifacts, cli, repo, packageData, codex, model, providerName,
 const samples = [];
 let phase = 'readiness';
 const requireFrozenSource = () => {
-  for (const [file, expected] of Object.entries(sourceHashes)) assert.equal(fileDigest(path.resolve(file)), expected, '已冻结的候选包/评测源码发生变化: ' + file);
+  assert.deepEqual(freezeEvalSource(repo), frozenSource, '已冻结的评测源码或映射发生变化');
+  assert.equal(fileDigest(cli), sourceHashes[cli], '已冻结的候选包发生变化');
   if (tgzFile) assertFrozenFile(tgzFile, tgz.sha256, '冻结 tgz');
 };
 

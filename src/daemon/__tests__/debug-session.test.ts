@@ -18,6 +18,7 @@ class DebugCdp {
   enabled = false;
   paused = false;
   round = 0;
+  readonly globals = new Map<string, boolean>();
   hook?: (method: string, params: any) => Promise<any> | undefined;
   source = 'function render() {\n  throw new Error("synthetic");\n}';
   frameUrl = 'http://example.test/app';
@@ -35,6 +36,7 @@ class DebugCdp {
   emit(method: string, event?: any): void { for (const handler of this.handlers.get(method) ?? []) handler(event); }
   pause(reason = 'exception', script = this.script, hitBreakpoints?: string[], lineNumber = 1): DebugPaused {
     this.round++; this.paused = true; this.emit('Debugger.scriptParsed', script);
+    this.globals.set('global:' + this.round, script.executionContextAuxData?.frameId === 'main-frame');
     const event: DebugPaused = { reason, data: { type: 'object', subtype: 'error', description: 'Error: synthetic', objectId: 'error:' + this.round },
       ...(hitBreakpoints ? { hitBreakpoints } : {}), callFrames: [{
       callFrameId: 'actual-frame:' + this.round, functionName: 'render', url: script.url,
@@ -69,6 +71,7 @@ class DebugCdp {
         this.paused = false; this.emit('Debugger.resumed'); return {};
       case 'Debugger.disable': this.enabled = false; if (this.paused) { this.paused = false; this.emit('Debugger.resumed'); } return {};
       case 'Runtime.releaseObject': return {};
+      case 'Runtime.callFunctionOn': return { result: { type: 'boolean', value: this.globals.get(params.objectId) } };
       case 'Runtime.getProperties':
         if (!this.paused || !params.objectId.endsWith(':' + this.round)) throw new Error('stale actual CDP object');
         return { result: [{ name: 'selected', value: { type: 'undefined' } }, { name: 'payload', value: { type: 'object', objectId: 'payload:' + this.round } }] };
@@ -112,7 +115,7 @@ describe('调试 owner 时序和引用', () => {
   it('暂停异常消息被脱敏时，状态快照不能宣称证据完整', async () => {
     const f = fixture(); await f.debug.enable();
     try {
-      const event = f.cdp.pause(); event.data!.description = 'Error: password="synthetic-secret"'; f.cdp.emit('Debugger.paused', event);
+      const event = f.cdp.pause(); event.data!.description = 'Error: password="synthetic-secret"'; f.cdp.emit('Debugger.paused', event); await flush();
       expect(f.debug.snapshot()).toMatchObject({ complete: false, exception: { redacted: true } });
       expect(JSON.stringify(f.debug.snapshot())).not.toContain('synthetic-secret');
     } finally { await f.debug.disable(); }
@@ -121,7 +124,7 @@ describe('调试 owner 时序和引用', () => {
     const f = fixture();
     f.cdp.hook = method => method === 'Debugger.enable' ? (async () => { f.cdp.enabled = true; f.cdp.pause(); return {}; })() : undefined;
     try {
-      const result = await f.debug.enable();
+      await f.debug.enable(); await flush(); const result = f.debug.snapshot();
       expect(result.state).toBe('paused'); expect(result.pause_id).toBeTruthy(); expect(result.frames?.[0].ref).toBeTruthy();
       const listeners = f.cdp.listeners(); await f.debug.enable();
       expect(f.cdp.listeners()).toBe(listeners);
@@ -165,7 +168,7 @@ describe('调试 owner 时序和引用', () => {
       if (field === 'this') frame.this = { type: 'string', value };
       else if (field === 'object') frame.scopeChain[0].object.description = value;
       else frame.scopeChain[0].name = value;
-      f.cdp.emit('Debugger.paused', event);
+      f.cdp.emit('Debugger.paused', event); await flush();
       const state = f.debug.snapshot();
       const result = await command(f.debug, 'scopes', { pause: state.pause_id, call_frame: state.frames![0].ref });
       expect(result.ok).toBe(true);
@@ -189,8 +192,62 @@ describe('调试 owner 时序和引用', () => {
     } finally { await f.debug.disable(); }
   });
 
+  it.each([true, false])('共享 scriptId 时按实际 Window 接纳主页面=%s', async main => {
+    const f = fixture(); await f.debug.enable();
+    f.cdp.hook = (method, params) => {
+      if (method !== 'Runtime.callFunctionOn') return;
+      expect(params).toEqual({ objectId: 'global:1', functionDeclaration: 'function() { return this === this.top; }',
+        returnByValue: true, silent: true, throwOnSideEffect: true });
+      return Promise.resolve({ result: { type: 'boolean', value: main } });
+    };
+    try {
+      f.cdp.pause('exception', { ...f.cdp.script, executionContextAuxData: { frameId: main ? 'child' : 'main-frame' } });
+      await flush();
+      expect(f.cdp.calls.filter(call => call.method === 'Runtime.callFunctionOn')).toHaveLength(1);
+      expect(f.debug.snapshot().state).toBe(main ? 'paused' : 'armed');
+      expect(f.cdp.paused).toBe(main);
+      if (!main) expect(f.events).toContainEqual(expect.objectContaining({ op: 'ignored_pause', data: expect.objectContaining({ code: 'DEBUG_UNSUPPORTED_FRAME' }) }));
+    } finally { f.cdp.hook = undefined; await f.debug.disable(); }
+  });
+
+  it.each(['resumed', 'navigation', 'contexts', 'disable', 'new_pause'])('归属查询晚返回不能覆盖 %s 后的状态', async change => {
+    const f = fixture(); await f.debug.enable(); let reply!: (result: any) => void;
+    f.cdp.hook = method => method === 'Runtime.callFunctionOn' ? new Promise(resolve => { reply = resolve; }) : undefined;
+    try {
+      f.cdp.pause(); await flush();
+      expect(f.debug.snapshot()).toMatchObject({ state: 'arming' });
+      expect(f.debug.snapshot().pause_id).toBeUndefined();
+      expect((await command(f.debug, 'trigger', { action: 'press', key: 'Escape', intent: '不能重复输入' })).error?.code).toBe('BUSY');
+      f.cdp.hook = undefined;
+      if (change === 'disable') await f.debug.disable();
+      else if (change === 'navigation') f.navigate();
+      else if (change === 'contexts') f.cdp.emit('Runtime.executionContextsCleared');
+      else { f.cdp.paused = false; f.cdp.emit('Debugger.resumed'); }
+      if (change === 'new_pause') { f.cdp.pause(); await flush(); }
+      const current = f.debug.snapshot(), resumes = f.cdp.calls.filter(call => call.method === 'Debugger.resume').length;
+      reply({ result: { type: 'boolean', value: change !== 'new_pause' } }); await flush();
+      expect(f.debug.snapshot()).toEqual(current);
+      expect(f.cdp.calls.filter(call => call.method === 'Debugger.resume')).toHaveLength(resumes);
+    } finally { reply?.({ result: { type: 'boolean', value: true } }); f.cdp.hook = undefined; await f.debug.disable(); }
+  });
+
+  it.each([
+    { result: { type: 'undefined' } },
+    { result: { type: 'boolean', value: true }, exceptionDetails: {} },
+    new Error('synthetic ownership timeout'),
+  ])('归属不可确认时恢复并保留 DEBUG_SOURCE_UNKNOWN：%j', async result => {
+    const f = fixture(); await f.debug.enable();
+    f.cdp.hook = method => method === 'Runtime.callFunctionOn'
+      ? result instanceof Error ? Promise.reject(result) : Promise.resolve(result) : undefined;
+    try {
+      f.cdp.pause(); await flush();
+      expect(f.debug.snapshot().pause_id).toBeUndefined(); expect(f.cdp.paused).toBe(false);
+      expect(f.events).toContainEqual(expect.objectContaining({ op: 'ignored_pause', data: expect.objectContaining({ code: 'DEBUG_SOURCE_UNKNOWN' }) }));
+    } finally { f.cdp.hook = undefined; await f.debug.disable(); }
+  });
+
   it('global scope 不被默认展开，恢复后旧 frame/object 以及另一个会话的 ref 全拒绝', async () => {
-    const f = fixture(), other = fixture('s_two'); await f.debug.enable(); await other.debug.enable(); f.cdp.pause(); other.cdp.pause();
+    const f = fixture(), other = fixture('s_two'); await f.debug.enable(); await other.debug.enable(); f.cdp.pause(); other.cdp.pause(); await flush();
     try {
       const state = f.debug.snapshot(), frame = state.frames![0].ref;
       const scopes = await command(f.debug, 'scopes', { pause: state.pause_id, call_frame: frame });
@@ -203,20 +260,20 @@ describe('调试 owner 时序和引用', () => {
       const previousReads = f.cdp.calls.filter(call => call.method === 'Debugger.getScriptSource').length;
       expect((await command(f.debug, 'source', { pause: state.pause_id, call_frame: frame })).error?.code).toBe('DEBUG_REFERENCE');
       expect(f.cdp.calls.filter(call => call.method === 'Debugger.getScriptSource')).toHaveLength(previousReads);
-      f.cdp.pause();
+      f.cdp.pause(); await flush();
       expect((await command(f.debug, 'object', { pause: state.pause_id, ref })).error?.code).toBe('DEBUG_REFERENCE');
       expect((await command(f.debug, 'source', { pause: f.debug.snapshot().pause_id, call_frame: frame })).error?.code).toBe('DEBUG_REFERENCE');
     } finally { await f.debug.disable(); await other.debug.disable(); }
   });
 
   it('p1 的 source 晚响应不能覆盖导航后 p2 的状态', async () => {
-    const f = fixture(); await f.debug.enable(); f.cdp.pause();
+    const f = fixture(); await f.debug.enable(); f.cdp.pause(); await flush();
     let reply!: (result: any) => void;
     f.cdp.hook = method => method === 'Debugger.getScriptSource' ? new Promise(resolve => { reply = resolve; }) : undefined;
     try {
       const old = f.debug.snapshot();
       const reading = command(f.debug, 'source', { pause: old.pause_id, call_frame: old.frames![0].ref });
-      await flush(); await f.debug.resume(old.pause_id!); f.navigate(); f.cdp.pause();
+      await flush(); await f.debug.resume(old.pause_id!); f.navigate(); f.cdp.pause(); await flush();
       const current = f.debug.snapshot(); reply({ scriptSource: f.cdp.source });
       expect((await reading).error?.code).toBe('DEBUG_REFERENCE');
       expect(f.debug.snapshot().pause_id).toBe(current.pause_id);
@@ -224,7 +281,7 @@ describe('调试 owner 时序和引用', () => {
   });
 
   it('resumed 事件与 ACK 之间的新暂停不被旧恢复清掉', async () => {
-    const f = fixture(); await f.debug.enable(); f.cdp.pause();
+    const f = fixture(); await f.debug.enable(); f.cdp.pause(); await flush();
     let ack!: (result: any) => void;
     try {
       const old = f.debug.snapshot();
@@ -238,7 +295,7 @@ describe('调试 owner 时序和引用', () => {
   });
 
   it('切换 target 立即拒绝旧引用，清理只影响原绑定连接', async () => {
-    const f = fixture(); await f.debug.enable(); f.cdp.pause(); const old = f.debug.snapshot();
+    const f = fixture(); await f.debug.enable(); f.cdp.pause(); await flush(); const old = f.debug.snapshot();
     f.switchTarget();
     expect((await command(f.debug, 'source', { pause: old.pause_id, call_frame: old.frames![0].ref })).error?.code).toBe('DEBUG_TARGET_CHANGED');
     await f.debug.disable(); expect(f.cdp.enabled).toBe(false);
@@ -344,7 +401,7 @@ describe('异步触发、取消和有限预算', () => {
   });
 
   it('暂停超过 30s 仍能读取；读 state 不续长 5 分钟期限', async () => {
-    vi.useFakeTimers(); const f = fixture(); await f.debug.enable(); f.cdp.pause(); const state = f.debug.snapshot();
+    vi.useFakeTimers(); const f = fixture(); await f.debug.enable(); f.cdp.pause(); await flush(); const state = f.debug.snapshot();
     await vi.advanceTimersByTimeAsync(31_000);
     expect((await command(f.debug, 'scopes', { pause: state.pause_id, call_frame: state.frames![0].ref })).ok).toBe(true);
     await command(f.debug, 'state'); await vi.advanceTimersByTimeAsync(269_000); await flush();
@@ -401,7 +458,7 @@ describe('普通行断点', () => {
     f.cdp.resolveBreakpoint(1);
     expect(f.debug.snapshot().breakpoint).toMatchObject({ status: 'resolved', requested_line: 2, resolved_line: 1 });
     try {
-      f.cdp.pause('other', undefined, [f.cdp.breakpointId]);
+      f.cdp.pause('other', undefined, [f.cdp.breakpointId]); await flush();
       const state = f.debug.snapshot();
       expect(state).toMatchObject({ state: 'paused', reason: 'other', breakpoint: { hit_breakpoint_id: f.cdp.breakpointId, actual_line: 1 } });
       expect(state.exception).toBeUndefined();
@@ -457,14 +514,14 @@ describe('普通行断点', () => {
     const f = fixture();
     await f.debug.enable('uncaught', 'http://example.test/app.js:2');
     f.cdp.resolveBreakpoint(1);
-    f.cdp.pause('other', undefined, [f.cdp.breakpointId]);
+    f.cdp.pause('other', undefined, [f.cdp.breakpointId]); await flush();
     const old = f.debug.snapshot();
     try {
       f.navigate();
       expect(f.debug.snapshot().pause_id).toBeUndefined();
       // 刷新后先到的新 scriptParsed 不能被 frameNavigated 清掉：仍能按 script 身份读取源码。
       f.cdp.emit('Debugger.scriptParsed', f.cdp.script);
-      f.cdp.pause('exception');
+      f.cdp.pause('exception'); await flush();
       const fresh = f.debug.snapshot();
       expect((await command(f.debug, 'source', { pause: fresh.pause_id, call_frame: fresh.frames![0].ref })).ok).toBe(true);
       // 旧文档上下文清空旧 script 与解析位置，但保留同一 CDP 断点 ID，不重复安装。
@@ -476,7 +533,7 @@ describe('普通行断点', () => {
       f.cdp.emit('Debugger.scriptParsed', f.cdp.script);
       f.cdp.resolveBreakpoint(1);
       expect(f.debug.snapshot().breakpoint).toMatchObject({ status: 'resolved', resolved_line: 1 });
-      f.cdp.pause('other', undefined, [f.cdp.breakpointId]);
+      f.cdp.pause('other', undefined, [f.cdp.breakpointId]); await flush();
       expect(f.debug.snapshot().breakpoint).toMatchObject({ hit_breakpoint_id: f.cdp.breakpointId, actual_line: 1 });
       expect(f.cdp.breakpointCalls).toHaveLength(1);
     } finally { await f.debug.disable(); }

@@ -57,6 +57,7 @@ export class DebugSession {
   private debugged = false;
   private binding?: Binding;
   private pause?: Pause;
+  private pauseCheck?: object;
   private operation?: DebugOperation;
   private evidenceId?: string;
   private cleanup?: Promise<boolean>;
@@ -152,7 +153,7 @@ export class DebugSession {
       this.state = 'arming'; this.changed();
       try {
         await binding.cdp.send('Debugger.setPauseOnExceptions', { state: mode }); this.requireSameBinding(binding);
-        this.mode = mode; if (!this.pause) this.state = 'armed';
+        this.mode = mode; if (!this.pause && !this.pauseCheck) this.state = 'armed';
         this.fact('enable', { exceptions: mode, ...(binding.breakpoint ? { breakpoint: this.breakpointTrace(binding.breakpoint) } : {}) }, true); this.changed();
         return this.snapshot();
       } catch (error) { await this.disable(); throw error; }
@@ -167,7 +168,7 @@ export class DebugSession {
       if (this.binding !== binding) return;
       binding.scripts.set(script.scriptId, script); this.tryResolveBreakpoint(binding);
     }));
-    binding.offs.push(cdp.on('Debugger.paused', (event: DebugPaused) => { if (this.binding === binding) this.onPaused(event); }));
+    binding.offs.push(cdp.on('Debugger.paused', (event: DebugPaused) => { if (this.binding === binding) void this.onPaused(event); }));
     binding.offs.push(cdp.on('Debugger.breakpointResolved', (event: { breakpointId: string; location: BreakpointLocation }) => {
       if (this.binding !== binding || !event?.breakpointId || !event.location) return;
       binding.pendingBreakpointLocations.push({ breakpointId: event.breakpointId, location: event.location });
@@ -211,7 +212,7 @@ export class DebugSession {
         this.fact('breakpoint_install', this.breakpointTrace(binding.breakpoint), true);
       }
       this.mode = mode; this.debugged = true;
-      if (!this.pause) this.state = 'armed';
+      if (!this.pause && !this.pauseCheck) this.state = 'armed';
       this.fact('enable', { exceptions: mode, ...(binding.breakpoint ? { breakpoint: this.breakpointTrace(binding.breakpoint) } : {}) }, true); this.changed();
       return this.snapshot();
     } catch (error) {
@@ -226,7 +227,7 @@ export class DebugSession {
     if (this.state !== 'armed' || this.controlUnknown || this.resumeTicket || this.resuming || this.operation?.busy() || this.cleanup || this.deps.actionActive()) throw new DebugError('BUSY', '已有调试操作、输入清理或页面暂停，先读取 state/resume');
     const operation = new DebugOperation(() => { if (this.operation === operation) { this.fact('trigger_result', { operation: operation.snapshot() }); this.changed(); } }, () => {
       if (this.operation === operation) { this.fact('timeout', { reason: 'operation_deadline' }); void this.disable(); }
-    }, () => this.pause !== undefined || this.cleanup !== undefined);
+    }, () => this.pause !== undefined || this.pauseCheck !== undefined || this.cleanup !== undefined);
     this.operation = operation;
     this.fact('trigger', { ...input, operation: this.operation.snapshot() }); this.changed();
     this.operation.start(input, binding.cdp, (target, cdp) => this.deps.page.resolveTargetInfo(target, cdp), () => this.requireSameBinding(binding));
@@ -251,27 +252,47 @@ export class DebugSession {
     return this.snapshot();
   }
 
-  private onPaused(event: DebugPaused): void {
+  private async onPaused(event: DebugPaused): Promise<void> {
     this.debugged = true;
     if (this.cleanup) { this.fact('cleanup_pause', { reason: event.reason }); return; }
     const binding = this.binding!, frame = event.callFrames[0], script = frame && binding.scripts.get(frame.location.scriptId);
+    this.invalidatePause();
+    const check = {}, epoch = this.deps.page.documentEpoch();
+    this.pauseCheck = check; this.state = 'arming'; this.changed();
     const exceptionPause = ['exception', 'promiseRejection'].includes(event.reason);
     const breakpoint = binding.breakpoint;
     const ownHit = !!breakpoint?.id && Array.isArray(event.hitBreakpoints) && event.hitBreakpoints.includes(breakpoint.id);
     let unsupported: string | undefined;
     if (!exceptionPause && !ownHit) unsupported = 'DEBUG_PAUSE_REASON';
     else if (script?.url === TOOL_SOURCE_URL || script?.url === OBSERVER_SOURCE_URL) unsupported = 'DEBUG_TOOL_SCRIPT';
-    else if (!script?.executionContextAuxData?.frameId) unsupported = 'DEBUG_SOURCE_UNKNOWN';
-    else if (script.executionContextAuxData.frameId !== binding.mainFrameId) unsupported = 'DEBUG_UNSUPPORTED_FRAME';
+    else if (!script) unsupported = 'DEBUG_SOURCE_UNKNOWN';
     // 普通断点只认自有 ID + 主文档实际 script/行位置；不靠 reason='breakpoint'（Chrome 可能报 other）。
     else if (ownHit && !exceptionPause && (!breakpoint || script.url !== breakpoint.url
       || (breakpoint.resolvedLine !== undefined && frame.location.lineNumber !== breakpoint.resolvedLine))) unsupported = 'DEBUG_BREAKPOINT_MISMATCH';
+    if (!unsupported) {
+      const global = frame.scopeChain.find(scope => scope.type === 'global')?.object;
+      if (!global?.objectId) unsupported = 'DEBUG_SOURCE_UNKNOWN';
+      else try {
+        // 同一脚本可在父子 frame 共享 scriptId；归属只认当前调用栈的实际 Window。
+        const result = await binding.cdp.send<{ result?: RemoteObject; exceptionDetails?: unknown }>('Runtime.callFunctionOn', {
+          objectId: global.objectId, functionDeclaration: 'function() { return this === this.top; }',
+          returnByValue: true, silent: true, throwOnSideEffect: true,
+        }, Date.now() + 3000);
+        if (result.exceptionDetails || result.result?.type !== 'boolean' || typeof result.result.value !== 'boolean') unsupported = 'DEBUG_SOURCE_UNKNOWN';
+        else if (!result.result.value) unsupported = 'DEBUG_UNSUPPORTED_FRAME';
+      } catch { unsupported = 'DEBUG_SOURCE_UNKNOWN'; }
+    }
+    if (this.pauseCheck !== check || this.binding !== binding || this.cleanup) return;
+    const current = this.deps.page.currentPage();
+    if (epoch !== this.deps.page.documentEpoch() || current.cdp !== binding.cdp || current.targetId !== binding.targetId) {
+      this.invalidatePause(); this.changed(); void this.disable(); return;
+    }
+    this.pauseCheck = undefined; this.state = 'armed';
     if (unsupported) {
       this.fact('ignored_pause', { reason: event.reason, code: unsupported });
       void this.resumeBound(binding).catch(error => { this.fact('cleanup', { failure: safeDebugText(error.message).text }); void this.disable(); });
       return;
     }
-    this.invalidatePause();
     const pause: Pause = { id: 'p_' + randomUUID(), epoch: this.deps.page.documentEpoch(), reason: event.reason,
       frames: new Map(event.callFrames.slice(0, 32).map(frame => ['f_' + randomUUID(), frame])), objects: new Map(), refs: new Map(),
       exception: exceptionPause ? event.data : undefined, truncated: event.callFrames.length > 32,
@@ -362,7 +383,8 @@ export class DebugSession {
     }
     if (this.pause?.timer) clearTimeout(this.pause.timer);
     this.pause?.objects.clear(); this.pause?.refs.clear(); this.pause?.frames.clear(); this.pause = undefined;
-    if (this.state === 'paused') this.state = 'armed';
+    if (this.state === 'paused' || this.pauseCheck) this.state = 'armed';
+    this.pauseCheck = undefined;
   }
 
   /** 只在主文档实际 script 已知时采纳解析位置；iframe/worker 或未知脚本不冒充 resolved。 */
