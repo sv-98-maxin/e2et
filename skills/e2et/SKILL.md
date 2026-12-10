@@ -2,7 +2,7 @@
 name: e2et
 description: 用 e2et 测试或操作网页、录制保存和回放用例、生成或汇总原生 HTML 报告。测试失败时读取原证据，必要时调试 JavaScript 异常和局部变量，并把原因及来源补进原生报告。也用于查询命令、导入 Cookie/storageState、复用 Chrome 登录态和处理 CLI 调用失败。
 metadata:
-  version: "0.4.0"
+  version: "0.5.0"
   author: shenwei
   category: testing
   tags: [e2e, e2et, verification, trace]
@@ -27,7 +27,7 @@ metadata:
 
 页面操作的特殊用法见[交互](references/operations.md)，文本严格等值、样式、Console、iframe 检查见[UI 断言](references/ui-check.md)。按需读手册。
 
-诊断以解释失败为目标，不以调用 debug 为目标。原报告、请求/响应、Console 和源码足够证明原因时直接附注；只有决定结论的运行时事实未知时才考虑 debug。元素未展示但没有报错也可能缺运行时变量；当前 debug 仅支持异常暂停，无可用暂停点时按[调试能力边界](references/debugging.md#何时使用-debug)保留缺口，不凭渲染条件猜现场值。
+诊断以解释失败为目标，不以调用 debug 为目标。原报告、请求/响应、Console 和源码足够证明原因时直接附注；只有决定结论的运行时事实未知时才考虑 debug。元素未展示但没有报错也可能缺运行时变量；debug 支持异常暂停和单个普通行断点（`--breakpoint '<http(s) URL|URL path>:<1-based line>'`），仍无可用暂停点时按[调试能力边界](references/debugging.md#何时使用-debug)保留缺口，不凭渲染条件猜现场值。
 
 ## 页面测试：最短路径
 

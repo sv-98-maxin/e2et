@@ -64,7 +64,17 @@ export function locationHasEvidence(location, events, sourceFiles, directory, fi
     return location.line <= lines.length && location.column <= lines[location.line - 1].length && relevant(lines[location.line - 1]);
   }
   const read = events.find(event => event.t === 'debug' && event.op === 'source' && event.id === location.evidence_id);
-  if (!read || read.data?.script?.url !== location.file_or_url || read.data.location?.line !== location.line
-    || read.data.location?.column !== location.column || !read.data.script.hash) return false;
-  try { return new URL(location.file_or_url).origin === fixture.origin && relevant(read.data.lines?.find(line => line.line === location.line)?.text); } catch { return false; }
+  if (!read || read.data?.script?.url !== location.file_or_url || !read.data?.script?.hash) return false;
+  const exactPc = read.data?.location?.line === location.line && read.data?.location?.column === location.column
+    && relevant(read.data?.lines?.find(entry => entry.line === location.line)?.text);
+  const windowLineIsValid = () => {
+    if (read.data?.truncated !== false) return false;
+    const windowLine = read.data?.lines?.find(entry => entry.line === location.line);
+    if (!windowLine || typeof windowLine.text !== 'string') return false;
+    const columnStart = windowLine.column ?? 0;
+    if (location.column < columnStart || location.column > columnStart + windowLine.text.length) return false;
+    if (windowLine.text.includes('[REDACTED]')) return false;
+    return relevant(windowLine.text);
+  };
+  try { return new URL(location.file_or_url).origin === fixture.origin && (exactPc || windowLineIsValid()); } catch { return false; }
 }

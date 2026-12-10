@@ -28,4 +28,19 @@ describe('debug CLI 合同', () => {
     expect(await dispatch(['debug', ...args], { stdout: line => lines.push(line), stderr: () => {} })).toBe(2);
     expect(JSON.parse(lines.join(''))).toMatchObject({ ok: false, error: { code: 'USAGE' } });
   });
+
+  it('debug enable 广告单个 --breakpoint 参数', () => {
+    const enable = commandDefinitions().find(command => command.name === 'debug' && command.subcommand === 'enable');
+    expect(enable?.args.map(arg => arg.name)).toEqual(['-s', '--exceptions', '--breakpoint']);
+    expect(enable?.args.find(arg => arg.name === '--breakpoint')?.kind).toBe('string');
+  });
+
+  it.each([
+    ['--breakpoint', 'http://example.test/a.js:6', '--breakpoint', 'http://example.test/a.js:7'],
+    ['--breakpoint=http://example.test/a.js:6', '--breakpoint=http://example.test/a.js:7'],
+  ])('重复 --breakpoint 明确 USAGE，不静默覆盖 %j', async (...flags) => {
+    const lines: string[] = [];
+    expect(await dispatch(['debug', 'enable', '-s', 'missing', ...flags], { stdout: line => lines.push(line), stderr: () => {} })).toBe(2);
+    expect(JSON.parse(lines.join(''))).toMatchObject({ ok: false, error: { code: 'USAGE' } });
+  });
 });

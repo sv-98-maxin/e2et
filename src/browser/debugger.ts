@@ -28,7 +28,7 @@ export interface DebugScript {
   hash: string;
   executionContextAuxData?: { frameId?: string };
 }
-export interface DebugPaused { callFrames: DebugFrame[]; reason: string; data?: RemoteObject }
+export interface DebugPaused { callFrames: DebugFrame[]; reason: string; data?: RemoteObject; hitBreakpoints?: string[] }
 
 export class DebugError extends Error {
   constructor(readonly code: string, message: string) { super(message); }

@@ -1,4 +1,6 @@
 import * as fs from 'node:fs';
+import { createHash } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 
 // 只翻译当前结果合同使用的 JSON Schema 字段，校验与交给模型的合同同源。
@@ -38,6 +40,34 @@ export function expectedClaim(variant) {
   return claim;
 }
 
+// 冻结夹具源码的 sha256。别名表只对这里列出的字节生效，源码变化后必须重新审核。
+const frozenSources = new Map([[0, 'f70b56f53d137dd85923098ab8f6bd99d7757561359a1a7eb7daec7eeef37138'],
+  [1, 'c49fedbacffb3e3cd0be99405a4bd24089e5ce7e1a53e73631308bde91798116'],
+  [3, '56daeb92431c5d01185f2c5180fd79a94196e3ac5f5c74ee01c3c18407f9de7c']]);
+
+function aliasReadPaths(variant, sources) {
+  const logic = sources?.['logic.js'];
+  if (typeof logic !== 'string') return [];
+  const digest = createHash('sha256').update(logic).digest('hex');
+  if (variant === 0 && digest === frozenSources.get(0)
+    && /const selected = payload\.data\.record;/.test(logic) && /const name = selected\.name;/.test(logic)) return ['data.record.name'];
+  if (variant === 1 && digest === frozenSources.get(1)
+    && /const selected = payload\.data\.item;/.test(logic) && /const name = selected\.name;/.test(logic)) return ['data.item.name'];
+  if (variant === 3 && digest === frozenSources.get(3)
+    && /const selected = payload\.data\.record;/.test(logic) && /if \(selected\.quantity > limit\)/.test(logic)) return ['data.record.quantity'];
+  return [];
+}
+
+/** 只归一 cause_claim 的有限同名读取；kind/expected_path/response_path 仍严格比较。 */
+export function claimMatches(variant, claim, sources) {
+  const expected = expectedClaim(variant);
+  if (![0, 1, 3].includes(variant)) return isDeepStrictEqual(claim, expected);
+  const { read_path, ...rest } = claim ?? {};
+  const { read_path: _expectedRead, ...expectedRest } = expected;
+  return isDeepStrictEqual(rest, expectedRest)
+    && (read_path === expected.read_path || aliasReadPaths(variant, sources).includes(read_path));
+}
+
 export function claimText(claim) {
   const { kind, expected_path, response_path, read_path } = claim;
   if (kind === 'response_contract_mismatch') return `响应结构偏离契约：期望 ${expected_path}，实际 ${response_path}，代码读取 ${read_path}。`;
@@ -49,4 +79,12 @@ export function claimText(claim) {
   return null;
 }
 
-export const expectedStatus = (variant, debug = true) => variant === 4 ? 'not_reproduced' : variant === 5 || variant === 7 || variant === 8 && !debug ? 'insufficient_evidence' : 'located';
+export const expectedStatus = (variant, debug = true, runtimeOutcome = null) => {
+  if (variant === 4) return 'not_reproduced';
+  if (variant === 5) return 'insufficient_evidence';
+  if (variant === 7 || variant === 8) {
+    if (!debug) return 'insufficient_evidence';
+    return runtimeOutcome === 'located' ? 'located' : runtimeOutcome === 'not_reproduced' ? 'not_reproduced' : 'insufficient_evidence';
+  }
+  return 'located';
+};

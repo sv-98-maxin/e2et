@@ -20,6 +20,11 @@ class DebugCdp {
   round = 0;
   hook?: (method: string, params: any) => Promise<any> | undefined;
   source = 'function render() {\n  throw new Error("synthetic");\n}';
+  frameUrl = 'http://example.test/app';
+  breakpointId = 'bp-main';
+  breakpointCalls: any[] = [];
+  removedBreakpoints: string[] = [];
+  removeHangs = false;
   script: DebugScript = { scriptId: 'main-script', url: 'http://example.test/app.js', startLine: 0, startColumn: 0, hash: 'real-hash', executionContextAuxData: { frameId: 'main-frame' } };
 
   on(method: string, handler: (event: any) => void): () => void {
@@ -28,25 +33,37 @@ class DebugCdp {
   }
   onClose(handler: () => void): () => void { return this.on('close', handler); }
   emit(method: string, event?: any): void { for (const handler of this.handlers.get(method) ?? []) handler(event); }
-  pause(reason = 'exception', script = this.script): DebugPaused {
+  pause(reason = 'exception', script = this.script, hitBreakpoints?: string[], lineNumber = 1): DebugPaused {
     this.round++; this.paused = true; this.emit('Debugger.scriptParsed', script);
-    const event: DebugPaused = { reason, data: { type: 'object', subtype: 'error', description: 'Error: synthetic', objectId: 'error:' + this.round }, callFrames: [{
+    const event: DebugPaused = { reason, data: { type: 'object', subtype: 'error', description: 'Error: synthetic', objectId: 'error:' + this.round },
+      ...(hitBreakpoints ? { hitBreakpoints } : {}), callFrames: [{
       callFrameId: 'actual-frame:' + this.round, functionName: 'render', url: script.url,
-      location: { scriptId: script.scriptId, lineNumber: 1, columnNumber: 2 },
+      location: { scriptId: script.scriptId, lineNumber, columnNumber: 2 },
       scopeChain: [{ type: 'local', object: { type: 'object', objectId: 'scope:' + this.round } }, { type: 'global', object: { type: 'object', objectId: 'global:' + this.round } }], this: { type: 'undefined' },
     }] };
     this.emit('Debugger.paused', event); return event;
   }
-  async send(method: string, params: any = {}): Promise<any> {
+  resolveBreakpoint(lineNumber = 1, script = this.script, breakpointId = this.breakpointId): void {
+    this.emit('Debugger.breakpointResolved', { breakpointId, location: { scriptId: script.scriptId, lineNumber, columnNumber: 0 } });
+  }
+  async send(method: string, params: any = {}, deadline?: number): Promise<any> {
     const signal = requestContext.getStore()?.signal;
     this.calls.push({ method, params, signal });
     const hooked = this.hook?.(method, params);
     if (hooked) return hooked;
+    if (method === 'Debugger.removeBreakpoint' && this.removeHangs) {
+      const remaining = Math.max(1, (deadline ?? Date.now() + 30_000) - Date.now());
+      return new Promise((_, reject) => setTimeout(() => reject(new Error('CDP Debugger.removeBreakpoint 超时')), remaining));
+    }
     switch (method) {
-      case 'Page.getFrameTree': return { frameTree: { frame: { id: 'main-frame' } } };
+      case 'Page.getFrameTree': return { frameTree: { frame: { id: 'main-frame', url: this.frameUrl } } };
       case 'Debugger.enable': this.enabled = true; this.emit('Debugger.scriptParsed', this.script); return {};
       case 'Debugger.setPauseOnExceptions':
       case 'Debugger.setBlackboxPatterns': if (!this.enabled) throw new Error('debugger disabled'); return {};
+      case 'Debugger.setBreakpointByUrl':
+        if (!this.enabled) throw new Error('debugger disabled');
+        this.breakpointCalls.push(params); return { breakpointId: this.breakpointId, locations: [] };
+      case 'Debugger.removeBreakpoint': this.removedBreakpoints.push(params.breakpointId); return {};
       case 'Debugger.resume':
         if (!this.paused) throw new Error('Can only perform operation while paused');
         this.paused = false; this.emit('Debugger.resumed'); return {};
@@ -370,6 +387,186 @@ describe('异步触发、取消和有限预算', () => {
     expect(() => f.cdp.pause()).not.toThrow(); await flush();
     expect(f.debug.snapshot()).toMatchObject({ state: 'disabled', complete: false, evidence_error: { code: 'DEBUG_EVIDENCE_WRITE' } });
     expect(f.cdp.paused).toBe(false); expect(f.cdp.listeners()).toBe(0);
+  });
+});
+
+describe('普通行断点', () => {
+  it('自有断点在 reason=other 时按 hitBreakpoints 接纳，公开请求/解析/实际行且 data 不冒充异常', async () => {
+    const f = fixture();
+    await f.debug.enable('uncaught', 'http://example.test/app.js:2');
+    expect(f.cdp.breakpointCalls).toEqual([{ lineNumber: 1, url: 'http://example.test/app.js' }]);
+    await f.debug.enable('uncaught', 'http://example.test/app.js:2');
+    expect(f.cdp.breakpointCalls).toHaveLength(1);
+    expect(f.debug.snapshot().breakpoint).toMatchObject({ requested_line: 2, status: 'pending' });
+    f.cdp.resolveBreakpoint(1);
+    expect(f.debug.snapshot().breakpoint).toMatchObject({ status: 'resolved', requested_line: 2, resolved_line: 1 });
+    try {
+      f.cdp.pause('other', undefined, [f.cdp.breakpointId]);
+      const state = f.debug.snapshot();
+      expect(state).toMatchObject({ state: 'paused', reason: 'other', breakpoint: { hit_breakpoint_id: f.cdp.breakpointId, actual_line: 1 } });
+      expect(state.exception).toBeUndefined();
+      expect(state.frames?.[0].function_name).toBe('render');
+    } finally { await f.debug.disable(); }
+  });
+
+  it('path 断点按主文档 URL 解析；about:blank 下拒绝 path', async () => {
+    const f = fixture();
+    await f.debug.enable('uncaught', '/logic.js:3');
+    expect(f.cdp.breakpointCalls).toEqual([{ lineNumber: 2, url: 'http://example.test/logic.js' }]);
+    await f.debug.disable();
+    f.cdp.frameUrl = 'about:blank';
+    expect((await command(f.debug, 'enable', { breakpoint: '/logic.js:3' })).error?.code).toBe('USAGE');
+    expect(f.debug.enabled()).toBe(false); expect(f.cdp.listeners()).toBe(0);
+  });
+
+  it('外来断点、工具脚本、iframe 与行号错位都不能借自有 ID 放行', async () => {
+    const cases: Array<{ label: string; script?: DebugScript; hit: string[]; line?: number; resolve?: number }> = [
+      { label: '外来断点', hit: ['foreign-id'] },
+      { label: '工具脚本', hit: ['bp-main'], script: { ...{ scriptId: 'tool', url: TOOL_SOURCE_URL, startLine: 0, startColumn: 0, hash: 'h', executionContextAuxData: { frameId: 'main-frame' } } } },
+      { label: 'iframe', hit: ['bp-main'], script: { scriptId: 'child', url: 'http://example.test/app.js', startLine: 0, startColumn: 0, hash: 'h', executionContextAuxData: { frameId: 'child-frame' } } },
+      { label: '行号错位', hit: ['bp-main'], line: 7, resolve: 1 },
+    ];
+    for (const entry of cases) {
+      const f = fixture();
+      try {
+        await f.debug.enable('uncaught', 'http://example.test/app.js:2');
+        if (entry.resolve !== undefined) f.cdp.resolveBreakpoint(entry.resolve);
+        f.cdp.pause('other', entry.script, entry.hit, entry.line);
+        await flush();
+        expect.soft(f.cdp.paused, entry.label).toBe(false);
+        expect.soft(f.debug.snapshot().pause_id, entry.label).toBeUndefined();
+        expect.soft(f.events.some(event => event.op === 'ignored_pause'), entry.label).toBe(true);
+      } finally { await f.debug.disable(); }
+    }
+  });
+
+  it('相同配置重复 enable 幂等；换断点先 disable；直接 daemon 非法输入失败', async () => {
+    const f = fixture();
+    expect((await command(f.debug, 'enable', { breakpoint: '/logic.js:0' })).error?.code).toBe('USAGE');
+    expect((await command(f.debug, 'enable', { breakpoint: 'file:///tmp/a.js:1' })).error?.code).toBe('USAGE');
+    expect(f.cdp.listeners()).toBe(0);
+    await f.debug.enable('uncaught', 'http://example.test/app.js:2');
+    expect((await command(f.debug, 'enable', { breakpoint: 'http://example.test/app.js:3' })).error?.code).toBe('BUSY');
+    expect((await command(f.debug, 'enable', { exceptions: 'all' })).ok).toBe(true);
+    expect(f.debug.snapshot()).toMatchObject({ exceptions: 'all', breakpoint: { requested_line: 2 } });
+    expect(f.cdp.breakpointCalls).toHaveLength(1);
+    await f.debug.disable();
+  });
+
+  it('executionContextsCleared 清旧 script/解析位置；frameNavigated 不清已收到的新 scriptParsed', async () => {
+    const f = fixture();
+    await f.debug.enable('uncaught', 'http://example.test/app.js:2');
+    f.cdp.resolveBreakpoint(1);
+    f.cdp.pause('other', undefined, [f.cdp.breakpointId]);
+    const old = f.debug.snapshot();
+    try {
+      f.navigate();
+      expect(f.debug.snapshot().pause_id).toBeUndefined();
+      // 刷新后先到的新 scriptParsed 不能被 frameNavigated 清掉：仍能按 script 身份读取源码。
+      f.cdp.emit('Debugger.scriptParsed', f.cdp.script);
+      f.cdp.pause('exception');
+      const fresh = f.debug.snapshot();
+      expect((await command(f.debug, 'source', { pause: fresh.pause_id, call_frame: fresh.frames![0].ref })).ok).toBe(true);
+      // 旧文档上下文清空旧 script 与解析位置，但保留同一 CDP 断点 ID，不重复安装。
+      f.cdp.emit('Runtime.executionContextsCleared');
+      expect(f.debug.snapshot().pause_id).toBeUndefined();
+      expect(f.debug.snapshot().breakpoint).toMatchObject({ status: 'pending', requested_line: 2 });
+      expect(f.debug.snapshot().breakpoint?.resolved_line).toBeUndefined();
+      expect((await command(f.debug, 'source', { pause: old.pause_id, call_frame: old.frames![0].ref })).error?.code).toBe('DEBUG_REFERENCE');
+      f.cdp.emit('Debugger.scriptParsed', f.cdp.script);
+      f.cdp.resolveBreakpoint(1);
+      expect(f.debug.snapshot().breakpoint).toMatchObject({ status: 'resolved', resolved_line: 1 });
+      f.cdp.pause('other', undefined, [f.cdp.breakpointId]);
+      expect(f.debug.snapshot().breakpoint).toMatchObject({ hit_breakpoint_id: f.cdp.breakpointId, actual_line: 1 });
+      expect(f.cdp.breakpointCalls).toHaveLength(1);
+    } finally { await f.debug.disable(); }
+  });
+
+  it('disable 先移除断点再 resume/disable；移除失败仍尝试 disable 并如实标记清理不完整', async () => {
+    const f = fixture();
+    await f.debug.enable('uncaught', 'http://example.test/app.js:2');
+    f.cdp.pause('other', undefined, [f.cdp.breakpointId]);
+    await f.debug.disable();
+    const methods = f.cdp.calls.map(call => call.method);
+    expect(methods.filter(method => ['Debugger.removeBreakpoint', 'Debugger.resume', 'Debugger.disable'].includes(method)))
+      .toEqual(['Debugger.removeBreakpoint', 'Debugger.resume', 'Debugger.disable']);
+    expect(f.cdp.removedBreakpoints).toEqual([f.cdp.breakpointId]);
+
+    const g = fixture();
+    await g.debug.enable('uncaught', 'http://example.test/app.js:2');
+    g.cdp.hook = method => method === 'Debugger.removeBreakpoint' ? Promise.reject(new Error('synthetic remove failure')) : undefined;
+    try {
+      const disabled = await command(g.debug, 'disable');
+      expect(disabled.data).toMatchObject({ cleanup_complete: false });
+      expect(g.debug.enabled()).toBe(false); expect(g.cdp.listeners()).toBe(0);
+    } finally { g.cdp.hook = undefined; }
+  });
+
+  it('移除与 Debugger.disable 均失败时保留 owner 阻塞普通动作，stop 时回收', async () => {
+    const f = fixture();
+    await f.debug.enable('uncaught', 'http://example.test/app.js:2');
+    f.cdp.hook = method => ['Debugger.removeBreakpoint', 'Debugger.disable'].includes(method) ? Promise.reject(new Error('synthetic cleanup failure')) : undefined;
+    try {
+      expect(await f.debug.disable()).toBe(false);
+      expect(f.debug.enabled()).toBe(true);
+      expect(f.debug.blocksOrdinaryActions()).toBe(true);
+      expect((await command(f.debug, 'enable')).error?.code).toBe('BUSY');
+      expect(f.debug.snapshot().control_error).toContain('session stop');
+    } finally { f.cdp.hook = undefined; }
+    await f.debug.disable(true);
+    expect(f.debug.enabled()).toBe(false); expect(f.cdp.listeners()).toBe(0);
+  });
+
+  it('移除卡在 3s 清理预算内失败后仍继续 resume/disable 并如实记 cleanup', async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    await f.debug.enable('uncaught', 'http://example.test/app.js:2');
+    f.cdp.removeHangs = true;
+    try {
+      const disabled = command(f.debug, 'disable');
+      await vi.advanceTimersByTimeAsync(2999);
+      expect(f.cdp.calls.some(call => call.method === 'Debugger.resume')).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      const result = await disabled;
+      expect(result.data).toMatchObject({ cleanup_complete: false });
+      const methods = f.cdp.calls.map(call => call.method);
+      expect(methods).toContain('Debugger.resume'); expect(methods).toContain('Debugger.disable');
+      expect(f.debug.enabled()).toBe(false); expect(f.cdp.listeners()).toBe(0);
+      expect(f.events.some(event => event.op === 'cleanup' && (event.data as any).method === 'Debugger.removeBreakpoint')).toBe(true);
+    } finally { f.cdp.removeHangs = false; vi.useRealTimers(); }
+  });
+
+  it.each(['WebSocket is not open: readyState 2 (CLOSING)', 'CDP error: Session detached'])(
+    '没有 close 事件时错误文字 %s 不能证明 Debugger 已解除', async message => {
+      const f = fixture();
+      await f.debug.enable('uncaught', 'http://example.test/app.js:2');
+      f.cdp.hook = method => ['Debugger.removeBreakpoint', 'Debugger.resume', 'Debugger.disable'].includes(method)
+        ? Promise.reject(new Error(message)) : undefined;
+      try {
+        expect(await f.debug.disable()).toBe(false);
+        expect(f.debug.enabled()).toBe(true);
+        expect(f.debug.blocksOrdinaryActions()).toBe(true);
+        expect(f.debug.snapshot().control_error).toContain('session stop');
+        expect((await command(f.debug, 'enable')).error?.code).toBe('BUSY');
+        expect(await f.debug.disable()).toBe(false);
+        expect(f.debug.enabled()).toBe(true);
+      } finally { f.cdp.hook = undefined; }
+      await f.debug.disable(true);
+      expect(f.debug.enabled()).toBe(false); expect(f.cdp.listeners()).toBe(0);
+    });
+
+  it('安装晚回包在 target 变化后拒绝并清理，不进入 armed', async () => {
+    const f = fixture();
+    let ack!: (value: any) => void;
+    f.cdp.hook = method => method === 'Debugger.setBreakpointByUrl' ? new Promise(resolve => { ack = resolve; }) : undefined;
+    const enabling = command(f.debug, 'enable', { breakpoint: 'http://example.test/app.js:2' });
+    await flush();
+    expect(f.debug.snapshot().state).toBe('arming');
+    f.switchTarget(); f.cdp.hook = undefined; ack({ breakpointId: 'bp-late', locations: [] });
+    expect((await enabling).error?.code).toBe('DEBUG_TARGET_CHANGED');
+    expect(f.debug.enabled()).toBe(false);
+    expect(f.debug.snapshot().state).toBe('disabled');
+    expect(f.cdp.listeners()).toBe(0);
   });
 });
 

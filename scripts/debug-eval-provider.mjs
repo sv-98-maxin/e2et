@@ -25,7 +25,11 @@ export function modelOutcome(events, exitCode, timedOut) {
   }
   const failures = events.filter(event => event.type === 'turn.failed' || event.type === 'error')
     .map(event => event.error?.message ?? event.message ?? '').filter(isProviderFailure);
-  const failure = terminal?.event.type === 'turn.failed' ? terminal.event : events.at(-1);
-  return { result, providerErrors: failures, providerBlocked: !succeeded && ['turn.failed', 'error'].includes(failure?.type)
-    && isProviderFailure(failure.error?.message ?? failure.message ?? '') };
+  const terminalFailure = terminal?.event.type === 'turn.failed' ? terminal.event : undefined;
+  const tailFailure = terminalFailure ? undefined : events.at(-1);
+  const terminalProvider = !!terminalFailure && isProviderFailure(terminalFailure.error?.message ?? terminalFailure.message ?? '');
+  // 没有明确 turn.failed 终态时，旧 Reconnecting 503 不能把实际超时洗成基础设施故障。
+  const tailProvider = !timedOut && !!tailFailure && ['turn.failed', 'error'].includes(tailFailure.type)
+    && isProviderFailure(tailFailure.error?.message ?? tailFailure.message ?? '');
+  return { result, providerErrors: failures, providerBlocked: !succeeded && (terminalProvider || tailProvider) };
 }

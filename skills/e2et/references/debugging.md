@@ -7,10 +7,10 @@
 先明确还缺哪条会改变结论的事实，再决定取证方式：
 
 - 请求漏参数、响应违约或代码读取路径错误，原证据已能证明原因：直接诊断和附注，不要求调用 debug。
-- 多个运行时分支都能导致同一结果，源码或 Console 无法确定现场走了哪条，且存在可捕获的异常暂停点：使用 debug 读取相关帧及对象，绑定实际证据。
+- 多个运行时分支都能导致同一结果，源码或 Console 无法确定现场走了哪条，且存在可捕获的异常暂停点或已知实际 JS 行：使用 debug 读取相关帧及对象，绑定实际证据。
 - 元素没有展示，源码只说明 `visible && items.length > 0`，但现场值未知：属于运行时取证需求；先核现有请求、页面只读数据是否能提供决定性事实，不能把条件表达式当实际值。
 
-没有 Console 错误不代表没有异常：被 catch 的异常可用 `--exceptions all` 捕获。完全没有异常则不同；当前只支持 exception/promiseRejection 暂停，没有普通断点、任意暂停或求值，`debugger;` 也不作为受支持暂停点。没有可用暂停点、且所需局部值无法从其他已授权只读证据取得时，记录缺失变量和暂停能力，标记 insufficient_evidence 或 blocked；不注入异常、不修改被测源码、不猜值来冒充定位。
+没有 Console 错误不代表没有异常：被 catch 的异常可用 `--exceptions all` 捕获；完全没有异常时，可用 `--breakpoint '<http(s) URL|URL path>:<1-based line>'` 在主文档实际执行的 JS 行停住。一次最多一个断点，换断点先 `disable`。仍然没有任意暂停、单步、求值、条件断点、多断点或 source map，`debugger;` 也不作为受支持暂停点。没有可用暂停点、且所需局部值无法从其他已授权只读证据取得时，记录缺失变量和暂停能力，标记 insufficient_evidence 或 blocked；不注入异常、不修改被测源码、不猜值来冒充定位。
 
 验收看原因和证据是否成立，不看 debug 调用次数。调试后的值属于独立复现，不能假装是原失败现场；关键值被脱敏或截断时继续保留具体缺口。
 
@@ -25,6 +25,8 @@
 ```bash
 e2et debug enable -s "$sid"                  # 默认 uncaught
 e2et debug enable -s "$sid" --exceptions all # 也捕获被 catch 的异常
+e2et debug enable -s "$sid" --breakpoint 'http://127.0.0.1:PORT/logic.js:6'
+e2et debug enable -s "$sid" --breakpoint '/logic.js:6' --exceptions all
 e2et debug trigger -s "$sid" --action open --url "$url" --intent '复现页面加载异常'
 e2et debug trigger -s "$sid" --action click --target "$locator" --intent '复现已授权的点击'
 e2et debug trigger -s "$sid" --action press --key Enter --intent '复现已授权的按键'
@@ -33,7 +35,7 @@ e2et debug state -s "$sid" [--after "$state_version"]
 
 `open/click/press` 分别且只能传 `url/target/key`，不能混用；点击使用显式 locator，不接受历史 `[N]`。一次只有一个在途操作，暂停中不能再次 trigger。`state --after` 最多等 10 秒，等待断连不会取消 daemon 持有的操作。
 
-首版支持自有 managed/chrome-profile 浏览器绑定主文档的 exception/promiseRejection；共享 existing 浏览器、其他 tab、iframe、Worker、普通断点、单步、任意求值不在范围内。能力缺口如实保留，不切身份或工具绕过。
+支持自有 managed/chrome-profile 浏览器绑定主文档的 exception/promiseRejection 和单个普通行断点。断点完整 URL 保留端口与查询字符串；path 按主文档 URL 解析，`about:blank` 等无 HTTP 文档时必须给完整 URL；不读本地源码或按 basename 猜测。共享 existing 浏览器、其他 tab、iframe、Worker、单步、任意求值不在范围内。能力缺口如实保留，不切身份或工具绕过。
 
 ## 暂停检查与清理
 
@@ -50,6 +52,7 @@ e2et session stop -s "$sid"
 - 不执行 getter，Proxy 明确不支持。global/script scope 默认只返回引用。`complete=false`、redacted、truncated 或读取失败表示事实有缺口，不补猜。
 - source 是浏览器实际执行的代码，保留原始 0-based 行列、script hash、内联偏移；上下各 20 行，32KB 上限。不会自动加载 source map，不能编原始项目文件行号。
 - 恢复、导航、disable 或关闭后旧 pause/frame/object ref 失效；读取晚回包也不接受旧引用。恢复不会再派发原输入。
+- `state.breakpoint` 公开 requested/pending/resolved、实际解析行与命中身份；只认自有 `hitBreakpoints` ID（`reason` 可能是 `other`），外来断点、工具脚本、iframe 与行号错位仍拒绝。刷新后由 Chrome 按 URL 自动重绑，不重复安装；pending 只表示尚未解析，不等于能命中。
 - 输入释放失败时 `input_cleanup_complete=false`、`complete=false`；该会话不再接受新 trigger 或普通页面动作。即使 disable 返回 state=disabled，也必须核 `cleanup_complete`，失败就执行 session stop 回收后另开会话，不能重发结果未知的原输入。
 - 单次 CDP 请求仍最多 30 秒；操作和暂停各最多保留 5 分钟。输入 ACK 超时后操作可能 failed，但有效暂停仍可检查；state 读取不续长保留期限。
 - 调试启用时，普通 DOM 观察、操作和 assert 明确拒绝；Console 仅读缓存。普通验证在 disable 后或干净会话执行。

@@ -18,6 +18,7 @@ import { NetworkTrace } from '../daemon/network-trace.js';
 import { SessionValues } from '../daemon/session-values.js';
 import { InvalidRefError } from '../browser/assert.js';
 import { readTraceEvents } from '../daemon/trace.js';
+import { removeBreakpoint } from '../daemon/debug-breakpoint.js';
 
 const tmp = (name: string) => path.join(os.tmpdir(), `transport-${process.pid}-${name}`);
 const written: string[] = [];
@@ -281,6 +282,24 @@ describe('请求级 CDP transport 收口（真实 WebSocket，有限协议时序
       await requestContext.run(ctx, () => wire.cdp.send('Runtime.releaseObjectGroup', { objectGroup: 'snapshot-after-cancel' }));
       expect(wire.messages.map((msg) => msg.params.objectGroup)).toEqual(['snapshot', 'snapshot-after-cancel']);
       expect(ctx.onProgress).not.toHaveBeenCalled();
+    } finally { await wire.close(); }
+  });
+
+  it('removeBreakpoint 在取消后仍按有限清理预算实际派发', async () => {
+    const controller = new AbortController();
+    const ctx = context(controller);
+    const wire = await cdpFixture(ctx, (msg, peer) => {
+      if (msg.method !== 'Debugger.removeBreakpoint') return true;
+      setTimeout(() => peer.send(JSON.stringify({ id: msg.id, result: {} })), 100);
+      return false;
+    });
+    try {
+      controller.abort(new Error('cancelled before cleanup'));
+      const started = Date.now();
+      await requestContext.run(ctx, () => removeBreakpoint(wire.cdp, 'bp_cancel', started + 200));
+      expect(wire.messages.map(message => message.method)).toEqual(['Debugger.removeBreakpoint']);
+      expect(wire.messages[0].params).toEqual({ breakpointId: 'bp_cancel' });
+      expect(Date.now() - started).toBeLessThan(1000);
     } finally { await wire.close(); }
   });
 

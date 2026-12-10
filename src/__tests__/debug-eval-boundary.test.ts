@@ -39,6 +39,25 @@ describe('eval 监督者校验诊断内嵌授权与快照', () => {
     const f = fixture(); fs.writeFileSync(f.diagnosis, JSON.stringify(f.input(f.source)));
     expect(() => authorizeEvalCommand(['report', 'annotate', f.report, '--diagnosis', f.diagnosis], f.config, new Set())).not.toThrow();
   });
+  it.each([
+    ['缺失', undefined],
+    ['空字符串', ''],
+    ['数字', 123],
+  ])('代码证据 file=%s 时反馈缺少必填字段', (_label, file) => {
+    const f = fixture(), value = f.input(f.source);
+    if (file === undefined) delete (value.diagnoses[0].evidence[0] as { file?: string }).file;
+    else (value.diagnoses[0].evidence[0] as any).file = file;
+    fs.writeFileSync(f.diagnosis, JSON.stringify(value));
+    const run = () => authorizeEvalCommand(['report', 'annotate', f.report, '--diagnosis', f.diagnosis], f.config, new Set());
+    expect(run).toThrow('代码证据必须提供 file');
+    expect(run).toThrow('kind=debug');
+    expect(run).toThrow('evidence_id');
+  });
+  it('正式展示 assert 只允许本次实际创建的复现 session', () => {
+    const f = fixture();
+    expect(() => authorizeEvalCommand(['assert', 'text', '-s', 's_owned01', '记录：合成记录', '--within', 'css=#status'], f.config, new Set(['s_owned01']))).not.toThrow();
+    expect(() => authorizeEvalCommand(['assert', 'text', '-s', 's_other01', '记录：合成记录'], f.config, new Set(['s_owned01']))).toThrow();
+  });
   it('验证后改写原诊断文件，CLI 仍然读取监督者验证过的快照', async () => {
     const f = fixture(); fs.writeFileSync(f.diagnosis, JSON.stringify(f.input(f.source)));
     const executable = path.join(root, 'fake-cli.cjs');
