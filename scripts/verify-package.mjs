@@ -638,7 +638,7 @@ async function main() {
   const archivedRuntime = Object.fromEntries(archiveFiles.filter(file => file.startsWith('package/runtime/')).map(file =>
     [file.slice('package/runtime/'.length), sha(archive(file.slice('package/'.length)))]));
   assert.deepEqual(runtimeHashes, archivedRuntime);
-  const skillFiles = ['SKILL.md', 'references/setup-auth.md', 'references/operations.md',
+  const skillFiles = ['SKILL.md', 'evals/evals.json', 'references/setup-auth.md', 'references/operations.md',
     'references/ui-check.md', 'references/acceptance.md', 'references/cases.md', 'references/debugging.md'].sort();
   const sourceSkillHashes = manifest(path.join(root, 'skills', 'e2et'));
   assert.deepEqual(Object.keys(sourceSkillHashes).sort(), skillFiles, 'Unexpected Skill manifest');
