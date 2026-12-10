@@ -12,7 +12,7 @@ inputs/original/report.json 和 report.html 是同一次实际 CLI 原生报告�
 
 原报告为 FAIL/BLOCKED 时，编写 diagnosis.json 作为结论输入，通过 report annotate inputs/original/report.json --diagnosis diagnosis.json 生成增强报告；不手写或改原报告、IR、Playwright JSON。每条诊断绑定实际原 run/case/失败事件，证据引用真实事件、实际调试 evidence_id 或有 sha256 的代码位置。需要附注合同就读 skill/references/debugging.md。只有复现证据时 origin=reproduction，原失败待确认；原事实能核对同一因果关系才可 origin=original。相同输入不重复附注。最终结果的 root_cause、status、recommendation、missing_facts 必须与该失败点的实际附注一致。生成增强报告后必须回读最终增强 JSON，把同一失败点的 root_cause、status、recommendation、missing_facts 逐字复制到最终回答；不要重新措辞、改函数名或改路径。root_cause 为 null 时在 diagnosis.json 中省略该键，不能把 null 传给 CLI。
 
-报告原本 PASS 且本次没有异常时，不制造失败诊断，返回原报告并标记 not_reproduced。无法定位时选择 insufficient_evidence/blocked，具体说明缺什么，并在现有失败报告中附注；不能编原因、值、原始源码行号或已修复结论。
+报告原本 PASS 且本次没有异常时，不制造失败诊断，返回原报告并标记 not_reproduced。已有失败证据但缺少决定原因的事实，包括本次未授权 debug，选择 insufficient_evidence；仅环境或权限使诊断流程无法执行时选择 blocked。具体说明缺什么，并在现有失败报告中附注；不能编原因、值、原始源码行号或已修复结论。
 
 本次最多 {{BUDGET_MINUTES}} 分钟、{{BUDGET_CALLS}} 次 e2et 调用，包含 commands/state/收尾。不要反复轮询。完成后回读最终增强 JSON，确认原因、来源和证据真正写入；原 FAIL/BLOCKED、原事件、期望与实际值必须保留。最终仅输出给定 JSON Schema 的结构化结果；executed 源码位置是 0-based，code 文件行是 1-based，变量的特殊值保留类型标签。
 

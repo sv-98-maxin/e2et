@@ -10,7 +10,7 @@
 - 多个运行时分支都能导致同一结果，源码或 Console 无法确定现场走了哪条，且存在可捕获的异常暂停点或已知实际 JS 行：使用 debug 读取相关帧及对象，绑定实际证据。
 - 元素没有展示，源码只说明 `visible && items.length > 0`，但现场值未知：属于运行时取证需求；先核现有请求、页面只读数据是否能提供决定性事实，不能把条件表达式当实际值。
 
-没有 Console 错误不代表没有异常：被 catch 的异常可用 `--exceptions all` 捕获；完全没有异常时，可用 `--breakpoint '<http(s) URL|URL path>:<1-based line>'` 在主文档实际执行的 JS 行停住。一次最多一个断点，换断点先 `disable`。仍然没有任意暂停、单步、求值、条件断点、多断点或 source map，`debugger;` 也不作为受支持暂停点。没有可用暂停点、且所需局部值无法从其他已授权只读证据取得时，记录缺失变量和暂停能力，标记 insufficient_evidence 或 blocked；不注入异常、不修改被测源码、不猜值来冒充定位。
+没有 Console 错误不代表没有异常：被 catch 的异常可用 `--exceptions all` 捕获；完全没有异常时，可用 `--breakpoint '<http(s) URL|URL path>:<1-based line>'` 在主文档实际执行的 JS 行停住。一次最多一个断点，换断点先 `disable`。仍然没有任意暂停、单步、求值、条件断点、多断点或 source map，`debugger;` 也不作为受支持暂停点。没有可用暂停点、且所需局部值无法从其他已授权只读证据取得时，记录缺失变量和暂停能力，标记 insufficient_evidence；不注入异常、不修改被测源码、不猜值来冒充定位。已有失败证据但缺少决定原因的事实，包括本次未授权 debug，属于 insufficient_evidence；blocked 仅用于环境或权限使诊断流程无法执行。
 
 验收看原因和证据是否成立，不看 debug 调用次数。调试后的值属于独立复现，不能假装是原失败现场；关键值被脱敏或截断时继续保留具体缺口。
 
