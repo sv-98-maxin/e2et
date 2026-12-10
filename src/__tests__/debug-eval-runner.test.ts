@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import * as fs from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import { runDebugModel, receiptExecution } from '../../scripts/debug-eval-runner.mjs';
 
 let root: string;
-beforeEach(() => { root = fs.mkdtempSync('/private/tmp/e2et-eval-runner-'); });
+beforeEach(() => { root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'e2et-eval-runner-')); });
 afterEach(() => { fs.rmSync(root, { recursive: true, force: true }); });
 
 async function run(events: unknown[], exitCode: number, options: { budgetMs?: number; hang?: boolean } = {}) {
@@ -19,7 +20,8 @@ async function run(events: unknown[], exitCode: number, options: { budgetMs?: nu
   return { ...result, directory, protectedDirectory };
 }
 
-describe('eval 只采信成功 turn 的最终结果', () => {
+// 这些集成用例真实启动 macOS Seatbelt；跨平台判定由 debug-eval-provider.test.ts 覆盖。
+describe.skipIf(process.platform !== 'darwin')('eval 只采信成功 turn 的最终结果', () => {
   it('中间 JSON 后发生 429，不能把 progress 当最终结果', async () => {
     const result = await run([{ type: 'item.completed', item: { type: 'agent_message', text: '{"progress":"reading evidence"}' } },
       { type: 'turn.failed', error: { message: 'unexpected status 429 Too Many Requests' } }], 1);

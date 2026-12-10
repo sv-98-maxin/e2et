@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as fs from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 import httpDefault from 'node:http';
@@ -8,7 +9,7 @@ import { authorizeEvalCommand } from '../../scripts/debug-eval-boundary.mjs';
 import { startEvalSupervisor } from '../../scripts/debug-eval-supervisor.mjs';
 
 let root: string;
-beforeEach(() => { root = fs.mkdtempSync('/private/tmp/e2et-eval-authority-'); });
+beforeEach(() => { root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'e2et-eval-authority-')); });
 afterEach(() => { vi.restoreAllMocks(); syncBuiltinESMExports(); fs.rmSync(root, { recursive: true, force: true }); });
 
 function fixture() {
