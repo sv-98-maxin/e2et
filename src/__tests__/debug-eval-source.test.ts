@@ -39,7 +39,7 @@ it.each(['../src/daemon', '../runtime/../runtime/shared'])('共享链接改为 %
   expect(() => freezeEvalSource(repo)).toThrow('src/shared 必须映射到 ../runtime/shared');
 });
 
-it.each(['runtime/shared', 'scripts'])('源码根目录 %s 换成链接也必须拒绝', relative => {
+it.each(['runtime/shared', 'scripts', 'src'])('源码根目录 %s 换成链接也必须拒绝', relative => {
   const directory = path.join(repo, relative), moved = path.join(repo, 'moved');
   fs.renameSync(directory, moved); fs.symlinkSync(moved, directory);
   expect(() => freezeEvalSource(repo)).toThrow(/映射|symlink/);

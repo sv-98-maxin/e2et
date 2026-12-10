@@ -4,6 +4,7 @@ import { freezeTree, fileDigest } from './debug-eval-boundary.mjs';
 
 export function freezeEvalSource(repo) {
   repo = fs.realpathSync(repo);
+  if (fs.realpathSync(path.join(repo, 'src')) !== path.join(repo, 'src')) throw new Error('冻结源码目录不能是 symlink');
   const shared = path.join(repo, 'src', 'shared');
   if (!fs.lstatSync(shared).isSymbolicLink() || fs.readlinkSync(shared) !== '../runtime/shared'
     || fs.realpathSync(shared) !== path.join(repo, 'runtime', 'shared')) {
