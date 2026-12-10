@@ -22,6 +22,8 @@
 2. 本次触发必须在授权范围内、能安全重复。结果未知的提交不重发；无法安全复现时继续只读原请求、响应和源码，记录缺口。
 3. 启用异常暂停，触发一次操作，读完整当前状态。`dispatched` 只表示输入确认，不保证页面稳定或业务成功。
 
+需要在恢复后执行正式 UI 断言时，先在 debug 禁用状态用普通 `page open` 打开复现页，建立断言依赖的已完成动作，再 enable 并 trigger 已授权操作。`debug trigger` 不生成普通 action 记录；纯 debug 会话会让 assert 返回“assert 必须跟在操作命令之后”。不要在恢复后补点击、按键或刷新凑动作记录，它们可能改变刚才的现场；页面加载本身必须在 debug 下触发且没有普通动作记录时，保留无法直接断言的缺口。
+
 ```bash
 e2et debug enable -s "$sid"                  # 默认 uncaught
 e2et debug enable -s "$sid" --exceptions all # 也捕获被 catch 的异常
