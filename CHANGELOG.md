@@ -6,6 +6,10 @@
 - Add a single main-document line breakpoint to `debug enable` (`--breakpoint '<http(s) URL|URL path>:<1-based line>'`). Complete URLs keep port and query; paths resolve against the main document URL. Pauses are accepted only for the owned CDP breakpoint ID, expose requested/pending/resolved and actual lines, survive URL-based rebinding after refresh without reinstalling, and reject iframe, worker, tool-script, and foreign hits.
 - Add `report annotate` to attach an Agent's cause, evidence, recommendation, and missing facts to the exact FAIL/BLOCKED case without changing the original result, assertions, events, screenshots, statistics, or source report bytes.
 - Permanently reject IR generation and validation for any session that successfully enabled debugging, including after later cleanup. Formal regression requires a new ordinary Source recording.
+- Add redacted JSON session snapshots through `page execute --save-as` and original-field checks through `assert data --value-ref`, preserving snapshots across navigation and refresh.
+- Add `assert stable` to sample an authorized live expression over a bounded time window. Every sample keeps its timestamp and actual value in the Source report; the first failure ends the check without discarding earlier evidence.
+- Add `session pause-recording --reason awaiting_user|off_page_work` for explicit waits and work away from the page. Page operations and live observations resume recording automatically; reports show the skipped periods and recording duration separately from the session duration.
+- Make acceptance reports explain each check's method, expectation, actual result, and outcome. Show Source action inputs and results alongside assertion evidence, with readable field comparisons and diagnosis details.
 
 ## 0.4.0
 

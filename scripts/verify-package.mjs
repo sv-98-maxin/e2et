@@ -180,7 +180,7 @@ function commandKey(command) {
   return command.subcommand === undefined || command.subcommand === null ? command.name : `${command.name}/${command.subcommand}`;
 }
 function commandShape(commands) {
-  assert.equal(commands.length, 59, 'Expected 59 actual command definitions');
+  assert.equal(commands.length, 61, 'Expected 61 actual command definitions');
   const keys = commands.map(commandKey);
   assert.equal(new Set(keys).size, keys.length, 'Duplicate command definitions');
   return commands.map(({ name, subcommand, args }) => ({ name, subcommand: subcommand ?? null,
@@ -207,6 +207,9 @@ function assertCommandSurface(commands) {
   assert.deepEqual(byKey.get('debug/enable').args.find(arg => arg.name === '--exceptions')?.enum, ['uncaught', 'all']);
   assert.deepEqual(byKey.get('debug/trigger').args.find(arg => arg.name === '--action')?.enum, ['open', 'click', 'press']);
   assert.deepEqual(byKey.get('report/annotate').args.map(arg => arg.name), ['report-facts-json', '--diagnosis']);
+  assert(byKey.has('assert/stable'), 'Missing assert stable');
+  assert.deepEqual(byKey.get('session/pause-recording')?.args.find(arg => arg.name === '--reason')?.enum, ['awaiting_user', 'off_page_work']);
+  assert.equal(byKey.get('page/execute')?.args.some(arg => arg.name === '--save-as' && arg.kind === 'string'), true);
   return { retired: ['page type', 'page choose', 'assert visible', 'assert absent', 'land', 'judge'] };
 }
 

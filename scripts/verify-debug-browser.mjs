@@ -49,7 +49,7 @@ async function stop(sid) { return invoke(['session', 'stop', '-s', sid]); }
 
 try {
   const definitions = (await invoke(['commands', '--json'])).data.commands;
-  assert.equal(definitions.length, 59);
+  assert.equal(definitions.length, 61);
   for (const sub of ['enable', 'trigger', 'state', 'scopes', 'object', 'source', 'resume', 'disable']) assert(definitions.some(command => command.name === 'debug' && command.subcommand === sub));
   await check('B01', async () => {
     const sid = await start();
