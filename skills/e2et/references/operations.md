@@ -59,4 +59,20 @@ e2et assert stable -s '<sid>' --expression 'fetch("/api/tasks/42").then(r => r.j
 
 快照引用与 stable 用于 Source 原生报告，不能作为新增 IR 脚本回放能力。窗口 PASS/FAIL 仍读 data.pass，命令退出 0 不代表通过。
 
+## 固定录像观察窗与不变量采样
+
+“录满 90 秒，看故障是否恢复”是固定观察窗；“90 秒始终等于 running”是不变量采样。前者允许状态变化，不能用一个会提前失败的 stable 来承担整段计时。
+
+观察开始时，在宿主记录真实墙钟 deadline。窗口内不 pause、不 stop、不离页；stable 若已提前 FAIL，保留原记录，宿主只等待剩余时间，直到原 deadline 再取终态 state、正式 UI 断言与截图。e2et 的 Node.js 运行环境可用标准定时器编排这个等待，浏览器操作仍全部走 e2et：
+
+```bash
+observe_deadline_ms="$(node -p 'Date.now() + 90000')"
+# 每次最多等 30 秒；宿主根据 observedAt 是否到达 deadline 决定继续这条纯定时器。
+node -e 'const deadline=Number(process.argv[1]);setTimeout(()=>console.log(JSON.stringify({deadline,observedAt:Date.now()})),Math.max(0,Math.min(30000,deadline-Date.now())));' "$observe_deadline_ms"
+```
+
+deadline 只记录一次，不因采样失败、页面恢复或重新调用定时器而重置。定时器只推进观察窗，不做业务采样、不读写业务页面；它的时间输出只证明宿主到了观察终点，业务结论仍由真实 UI/字段和录像证据决定。不能用时钟、常量或合成布尔给 stable 凑 PASS，也不能重复失败采样覆盖历史。
+
+终点前发生恢复，可以立即取一次中途证据，然后继续保留录像到 deadline；终点后才开始离页源码分析。宿主不能做定时编排、录像不完整或终态取证失败时，交付原错误与已取得证据，明确窗口未完成。取消任务则按用户指令收尾，保留观察被中断的事实。
+
 `page execute` 的脚本输出不是正式 assert，脚本动作不算原生输入，也不能映射到 IR。mock 改变请求来源，需标明模拟；使用过 mock add 的会话不能落库。

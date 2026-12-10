@@ -79,6 +79,14 @@ const COMMAND_TABLE: CommandDef[] = [
     ],
   },
   {
+    name: 'session', subcommand: 'pause-recording',
+    summary: '明确等人或离页工作前暂停录像；页面观察/操作前自动恢复，旧证据读取不唤醒',
+    args: [
+      { name: '-s', kind: 'string', required: true, description: '已打开页面的会话 id' },
+      { name: '--reason', kind: 'enum', enum: ['awaiting_user', 'off_page_work'], required: true, description: 'awaiting_user=等人回复；off_page_work=离页做其他工作；不暂停正式观测' },
+    ],
+  },
+  {
     name: 'session', subcommand: 'stop',
     summary: '结束会话：写 session_end、销毁自己的 tab/context、退出 daemon',
     args: [{ name: '-s', kind: 'string', required: true, description: '会话 id' }],

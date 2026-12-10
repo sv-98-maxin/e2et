@@ -110,6 +110,18 @@ An exit code of 0 or `ok: true` means the command succeeded, **not that the test
 
 A plan is a nonempty JSON array of unique, nonempty group names—not a steps object. Its strings must match `--group` exactly. Report generation reads the session trace and **does not require IR**; open the actual HTML path returned in `data.html`. A PASS only covers the checks you supplied.
 
+## Pause recording while waiting or working away from the page
+
+Once the current page evidence is captured, explicitly pause before waiting for a human or working away from the page:
+
+```bash
+e2et session pause-recording -s "$sid" --reason awaiting_user
+# For source/document analysis or build/deploy work instead:
+e2et session pause-recording -s "$sid" --reason off_page_work
+```
+
+Choose one reason and check `data.recording === "paused"`. Page actions, live UI observations/checks, screenshots and sampling automatically resume recording before execution. Cached logs, historical API evidence and saved-value comparisons keep it paused; JavaScript execution conservatively resumes even with `--observe`. A failed resume blocks the requested operation. Do not pause loading, retries, failure reproduction or stability windows merely because the picture is static. Once the page phase is complete, stop the session before building its report or writing a summary. Stopping closes the session, while pausing keeps its existing lifecycle and timeout. Reports retain original event timestamps, omit marked pauses from the video, and map chapters to the shorter timeline.
+
 ## Diagnose a failure and annotate its report
 
 Keep the original Source report (`data.json`) or replay facts report (`data.report.facts_json` or `error.evidence.facts_json`). If the original request, response, Console, and source are enough, annotate them directly. Use a separate debugging session only when runtime values are needed; values from a new reproduction remain reproduction evidence and must not be presented as the original session's state.

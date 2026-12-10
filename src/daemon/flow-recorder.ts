@@ -1,6 +1,6 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { ensurePrivateDir } from './trace.js';
+import { appendTraceEvent, ensurePrivateDir } from './trace.js';
 import { e2etRoot } from './session-meta.js';
 import type { CdpSession } from '../browser/daemon-client.js';
 import { screenshot } from '../browser/interactions.js';
@@ -8,6 +8,7 @@ import { holdViewport, releaseViewport } from '../browser/viewport.js';
 import { resolveViewport } from '../shared/viewport.js';
 import { requestContext } from '../request-context.js';
 import { FlowVideoHost, type FlowVideoDescriptor, type FlowVideoHostOptions } from './flow-video-host.js';
+import { isRecordingPauseReason, type RecordingPause, type RecordingPauseReason } from '../shared/recording-time.js';
 
 const NO_FOLLOW = fs.constants.O_NOFOLLOW ?? 0;
 const MAX_JPEG_BASE64_CHARS = Math.ceil(2 * 1024 * 1024 * 4 / 3) + 4;
@@ -21,6 +22,8 @@ interface FlowFrame {
 export interface FlowVideoPort {
   start(width: number, height: number): Promise<string>;
   draw(data: string, timestamp: number): Promise<void>;
+  pause(): Promise<number>;
+  resume(): Promise<number>;
   finish(dir: string): Promise<FlowVideoDescriptor>;
   close(): Promise<void>;
 }
@@ -29,6 +32,11 @@ export interface FlowManifest {
   startedAt: number;
   endedAt: number;
   video: FlowVideoDescriptor;
+  pauses?: RecordingPause[];
+}
+
+export class RecordingControlError extends Error {
+  constructor(readonly code: string, message: string) { super(message); }
 }
 
 /** 采集会话全流程画面，由同实例后台 target 的 MediaRecorder 编码；不参与动作判定。 */
@@ -50,6 +58,10 @@ export class FlowRecorder {
   private drainPromise: Promise<void> | null = null;
   private videoError: Error | null = null;
   private lastSampledAt = 0;
+  private pauseStartedAt: number | undefined;
+  private pauseReason: RecordingPauseReason | undefined;
+  private pauses: RecordingPause[] = [];
+  private changePromise: Promise<void> | null = null;
 
   private log(message: string): void {
     if (this.env.E2ET_FLOW_DEBUG === '1') console.error(`[flow] ${message}`);
@@ -104,6 +116,59 @@ export class FlowRecorder {
 
   onActivePageChanged(): void {
     if (this.running) void this.start();
+  }
+
+  isPaused(): boolean { return this.pauseStartedAt !== undefined; }
+  isChanging(): boolean { return this.changePromise !== null; }
+
+  async pause(reason: unknown) {
+    if (!isRecordingPauseReason(reason)) throw new RecordingControlError('BAD_REQUEST', 'reason 只接受 awaiting_user 或 off_page_work');
+    if (this.stopped || this.isStopped()) throw new RecordingControlError('STOPPING', '录制正在停止或已停止');
+    if (this.isChanging()) throw new RecordingControlError('BUSY', '录制状态正在切换');
+    if (!this.running || !this.videoStarted || !this.videoHost) throw new RecordingControlError('NOT_READY', '录像尚未开始，先打开页面');
+    if (this.videoError) throw new RecordingControlError('RECORDING_ERROR', this.videoError.message);
+    const alreadyPaused = this.isPaused();
+    if (!alreadyPaused) await this.changeRecording(async () => {
+      await this.captureQueue;
+      await this.starting;
+      await this.flushFrames();
+      this.pauseStartedAt = await this.videoHost!.pause();
+      this.pauseReason = reason;
+      appendTraceEvent(this.sessionId, { t: 'recording', id: `recording_pause_${this.pauses.length + 1}`, ts: this.pauseStartedAt, kind: 'recording:paused', reason });
+    });
+    return { recording: 'paused' as const, reason: this.pauseReason!, paused_at: this.pauseStartedAt!, already_paused: alreadyPaused };
+  }
+
+  async resumeIfPaused(): Promise<void> {
+    if (this.stopped || this.isStopped()) throw new RecordingControlError('STOPPING', '录制正在停止或已停止');
+    if (this.isChanging()) throw new RecordingControlError('BUSY', '录制状态正在切换');
+    if (this.videoError) throw new RecordingControlError('RECORDING_ERROR', this.videoError.message);
+    if (!this.isPaused()) return;
+    await this.changeRecording(async () => {
+      await this.start();
+      const cdp = this.activeCdp();
+      if (!cdp) throw new Error('浏览器会话未就绪，无法恢复录像');
+      const data = await this.captureScreenshot(cdp, false);
+      await this.videoHost!.draw(data, Date.now());
+      this.closePause(await this.videoHost!.resume(), 'resumed');
+    });
+  }
+
+  private async changeRecording(operation: () => Promise<void>): Promise<void> {
+    const change = operation().catch(error => {
+      this.videoError = error instanceof Error ? error : new Error(String(error));
+      appendTraceEvent(this.sessionId, { t: 'recording_error', ts: Date.now(), error: { code: 'RECORDING_ERROR', message: this.videoError.message } });
+      throw new RecordingControlError('RECORDING_ERROR', this.videoError.message);
+    });
+    this.changePromise = change;
+    try { await change; } finally { this.changePromise = null; }
+  }
+
+  private closePause(at: number, kind: 'resumed' | 'stopped'): void {
+    this.pauses.push({ startedAt: this.pauseStartedAt!, endedAt: at, reason: this.pauseReason! });
+    appendTraceEvent(this.sessionId, { t: 'recording', id: `recording_${kind}_${this.pauses.length}`, ts: at, kind: `recording:${kind}`, reason: this.pauseReason });
+    this.pauseStartedAt = undefined;
+    this.pauseReason = undefined;
   }
 
   captureScreenshot(cdp: CdpSession, fullPage: boolean): Promise<string> {
@@ -170,7 +235,7 @@ export class FlowRecorder {
     if (!this.current(cdp, generation)) return;
     const frameSession = typeof params.sessionId === 'number' ? params.sessionId : undefined;
     const data = typeof params.data === 'string' ? params.data : '';
-    if (data && data.length <= MAX_JPEG_BASE64_CHARS && this.capturingCdp !== cdp) {
+    if (data && data.length <= MAX_JPEG_BASE64_CHARS && this.capturingCdp !== cdp && !this.isPaused() && !this.isChanging()) {
       const timestamp = typeof params.metadata?.timestamp === 'number' ? Math.round(params.metadata.timestamp * 1000) : Date.now();
       this.queueFrame({ data, t: timestamp }, timestamp - this.lastSampledAt >= VIDEO_FRAME_INTERVAL_MS);
     }
@@ -214,6 +279,7 @@ export class FlowRecorder {
     this.generation++;
     let failure: Error | undefined;
     try {
+      await this.changePromise;
       if (this.running) {
         this.log(`stop: running=${this.running} videoStarted=${this.videoStarted}`);
         this.running = false;
@@ -223,7 +289,7 @@ export class FlowRecorder {
         if (cdp) {
           try { await cdp.send('Page.stopScreencast'); } catch { /* 页面可能已关闭 */ }
           this.log('stop: screencast stopped');
-          try {
+          if (!this.isPaused()) try {
             const result = await cdp.send<{ data?: unknown }>('Page.captureScreenshot', { format: 'jpeg', quality: 85 });
             if (typeof result.data === 'string' && result.data && result.data.length <= MAX_JPEG_BASE64_CHARS) {
               this.queueFrame({ data: result.data, t: Date.now() }, true);
@@ -239,7 +305,8 @@ export class FlowRecorder {
         this.log('stop: finishing video');
         const video = await this.videoHost.finish(this.dir);
         this.log(`stop: video finished ${video.durationMs}ms`);
-        const manifest: FlowManifest = { startedAt: this.startedAt, endedAt: Date.now(), video };
+        if (this.isPaused()) this.closePause(video.endedAt, 'stopped');
+        const manifest: FlowManifest = { startedAt: this.startedAt, endedAt: video.endedAt, video, ...(this.pauses.length ? { pauses: this.pauses } : {}) };
         const target = path.join(this.dir, 'manifest.json');
         const fd = fs.openSync(target, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | NO_FOLLOW, 0o600);
         try { fs.writeFileSync(fd, JSON.stringify(manifest)); } finally { fs.closeSync(fd); }

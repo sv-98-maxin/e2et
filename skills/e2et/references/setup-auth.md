@@ -27,6 +27,8 @@ Chrome 导入目前仅支持 macOS；多个 profile 时按返回列表指定 `--
 
 sid 从启动返回取得；`session list` 查存活状态，`session stop -s '<sid>'` 返回 pass/fail/blocked/aborted。报告收尾见[结果与报告](acceptance.md)。
 
+已经打开页面且当前阶段证据收好，要保留会话等人或离页工作时，按[录制阶段](../SKILL.md#录制阶段继续暂停收尾)执行 `session pause-recording -s '<sid>' --reason awaiting_user|off_page_work`（两种原因选一个）。确认 `data.recording=paused`。页面操作/观察前自动恢复，旧证据读取不唤醒；暂停不是保活，默认 30 分钟空闲超时仍按原规则结束。
+
 ## 登录重定向
 
 看 `page open` 的落点或同 sid 的 `page state`。SSO 仍在自动跳转时，在本次导航的等待预算内确认落点；回到业务页就继续。需要交互登录，或等待结束仍停在登录页时，保留实际 URL，再 stop/report 当前会话；不在登录页等业务控件或加诊断断言。

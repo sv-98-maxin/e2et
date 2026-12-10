@@ -13,8 +13,10 @@ class FakeVideoHost implements FlowVideoPort {
   failure?: Error;
   async start(): Promise<string> { return 'video/webm;codecs=vp9'; }
   async draw(_data: string, timestamp: number): Promise<void> { if (this.failure) throw this.failure; this.draws.push(timestamp); }
-  async finish(): Promise<{ file: string; mimeType: string; durationMs: number; width: number; height: number; sha256: string }> {
-    return { file: 'flow.webm', mimeType: 'video/webm;codecs=vp9', durationMs: 1000, width: 1440, height: 900, sha256: 'a'.repeat(64) };
+  async pause(): Promise<number> { return Date.now(); }
+  async resume(): Promise<number> { return Date.now(); }
+  async finish(): Promise<{ file: string; mimeType: string; durationMs: number; width: number; height: number; sha256: string; endedAt: number }> {
+    return { file: 'flow.webm', mimeType: 'video/webm;codecs=vp9', durationMs: 1000, width: 1440, height: 900, sha256: 'a'.repeat(64), endedAt: Date.now() };
   }
   async close(): Promise<void> { this.closed = true; }
 }

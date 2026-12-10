@@ -12,6 +12,7 @@ import { buildReportApis } from './apis.js';
 import { AcceptanceInputError, readAcceptanceSnapshot } from './acceptance.js';
 import { SourceFactsError, buildSourceFacts, projectSourceRecord, type SourceFacts } from './source-facts.js';
 import { readReportFlow } from './flow.js';
+import { validRecordingPauses } from '../shared/recording-time.js';
 export { buildReportApis } from './apis.js';
 
 type Ev = Record<string, unknown>;
@@ -65,6 +66,7 @@ function validReport(v: unknown): v is ReportData & Ev {
         && ['pass', 'fail', 'error', 'not_run'].includes(String(event.status)))
       && Array.isArray(c.images) && c.images.every(image => record(image) && typeof image.id === 'string' && typeof image.eventId === 'string' && typeof image.src === 'string')
       && (c.flow === undefined || record(c.flow) && Number.isFinite(c.flow.startedAt) && Number.isFinite(c.flow.endedAt)
+        && (c.flow.pauses === undefined || validRecordingPauses(c.flow.pauses, Number(c.flow.startedAt), Number(c.flow.endedAt)))
         && ((Array.isArray(c.flow.frames) && c.flow.frames.every(frame => record(frame)
           && typeof frame.src === 'string' && Number.isFinite(frame.startedAt)))
           || record(c.flow.video) && typeof c.flow.video.src === 'string' && typeof c.flow.video.mimeType === 'string'

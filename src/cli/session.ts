@@ -20,6 +20,7 @@ import { parseArgs } from './args.js';
 import { commandDefinitions } from './commands.js';
 import { redactEndpoint } from './auth.js';
 import { AcceptanceInputError, freezeAcceptance, readAcceptanceInput } from '../report/acceptance.js';
+import { callDaemon } from './daemon-call.js';
 
 const ENV_LABEL_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
@@ -29,12 +30,17 @@ function getArgs(name: string, sub?: string) {
 
 export async function handleSession(d: Deps, argv: string[]): Promise<number> {
   const sub = argv[0];
-  if (!sub) return emitError(d, 'USAGE', 'session 需要子命令 (start|stop|list)', undefined, EXIT_USAGE);
+  if (!sub) return emitError(d, 'USAGE', 'session 需要子命令 (start|pause-recording|stop|list)', undefined, EXIT_USAGE);
   switch (sub) {
     case 'start': return await sessionStart(d, argv.slice(1));
+    case 'pause-recording': {
+      const { values, errors } = parseArgs(argv.slice(1), getArgs('session', sub));
+      if (errors.length) return emitError(d, 'USAGE', errors.join('; '), undefined, EXIT_USAGE);
+      return callDaemon(d, values['-s'], 'recording.pause', { reason: values['--reason'] });
+    }
     case 'stop': return await sessionStop(d, argv.slice(1));
     case 'list': return sessionList(d, argv.slice(1));
-    default: return emitError(d, 'USAGE', `session 未知子命令: ${sub}`, 'start|stop|list', EXIT_USAGE);
+    default: return emitError(d, 'USAGE', `session 未知子命令: ${sub}`, 'start|pause-recording|stop|list', EXIT_USAGE);
   }
 }
 

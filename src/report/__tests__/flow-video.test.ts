@@ -90,6 +90,21 @@ describe('报告读取流程录像', () => {
     expect(readReportFlow(SID, process.env, linkedPath)).toBeUndefined();
   });
 
+  it('暂停区间从 manifest 进入报告与 merge，非法时间不能冒充剪辑成功', () => {
+    const sid = writeSession(home, 's_00000003');
+    const pauses = [{ startedAt: 2000, endedAt: 5000, reason: 'awaiting_user' }];
+    writeFlow(home, { startedAt: 1000, endedAt: 8000, pauses, video: { ...descriptor, durationMs: 4000 } }, WEBM, sid);
+    const generated = generateSessionReport(process.env, sid);
+    expect(generated.ok).toBe(true); if (!generated.ok) throw new Error(generated.error.message);
+    const facts = JSON.parse(fs.readFileSync(generated.data.json, 'utf8'));
+    expect(facts.cases[0].flow.pauses).toEqual(pauses);
+    const merged = mergeReports([sid], process.env, linkedPath);
+    expect(JSON.parse(fs.readFileSync(merged.json, 'utf8')).cases[0].flow.pauses).toEqual(pauses);
+    writeFlow(home, { startedAt: 1000, endedAt: 8000, pauses: [{ ...pauses[0], endedAt: 9000 }], video: descriptor }, WEBM, sid);
+    expect(readReportFlow(sid, process.env, linkedPath)).toBeUndefined();
+    expect(() => mergeReports([sid], process.env, linkedPath)).toThrow();
+  });
+
   it('会话报告带着录像与调试章节进入 merge，帧字节仍按会话核', () => {
     const sid = writeSession(home, SID);
     const result = generateSessionReport(process.env, sid);

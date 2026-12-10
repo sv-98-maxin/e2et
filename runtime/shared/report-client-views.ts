@@ -124,7 +124,7 @@ export const reportClientViews = String.raw`
     get('case-conclusion').querySelectorAll('.case-counts').forEach(item => item.remove());
     const conclusion = node('span', 'small muted case-counts', assertions.length ? passed + ' 项断言通过' + (failed ? ' · ' + failed + ' 项失败' : '') + (unrun ? ' · ' + unrun + ' 项未执行' : '') : testCase.summary || '本用例没有断言，不能证明需求已覆盖');
     get('case-conclusion').append(conclusion);
-    get('case-meta').textContent = '当前用例耗时 ' + caseStats(scope.caseIndex).duration;
+    get('case-meta').textContent = '会话总时长 ' + caseStats(scope.caseIndex).duration;
     const environment = testCase.env || data.env, environmentNode = get('environment');
     environmentNode.textContent = environment && environment !== 'default' ? '环境 · ' + environment : '';
     environmentNode.hidden = !environmentNode.textContent;

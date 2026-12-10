@@ -26,6 +26,7 @@ export function displayData(data: ReportData): ReportData {
       flow: testCase.flow && {
         startedAt: testCase.flow.startedAt,
         endedAt: testCase.flow.endedAt,
+        ...(testCase.flow.pauses ? { pauses: testCase.flow.pauses.map(pause => ({ startedAt: pause.startedAt, endedAt: pause.endedAt, reason: pause.reason })) } : {}),
         ...(testCase.flow.video ? {
           video: {
             src: testCase.flow.video.src,

@@ -1,5 +1,7 @@
 /** 报告页浏览器脚本片段 3/4：证据图片与回放画面渲染；与 core / views 同一 IIFE 作用域。 */
+import { recordingOffsetMs } from './recording-time.js';
 export const reportClientEvidence = String.raw`
+  const recordingOffsetMs = ${recordingOffsetMs.toString()};
   function replayIconPath(name) {
     return ({
       play: 'M8 5v14l11-7z',
@@ -76,7 +78,7 @@ export const reportClientEvidence = String.raw`
   function chapterEvents(caseIndex) { return allEvents[caseIndex].filter(isReplayChapter); }
   function videoSecondOf(event) {
     const flow = record(data.cases[currentCase].flow), at = Number(event.startedAt), start = Number(flow.startedAt);
-    return Number.isFinite(at) && Number.isFinite(start) ? Math.max(0, (at - start) / 1000) : 0;
+    return Number.isFinite(at) && Number.isFinite(start) ? recordingOffsetMs(at, start, flow.pauses || []) / 1000 : 0;
   }
   function seekChapter(event) {
     if (replayVideo) { replayVideo.currentTime = videoSecondOf(event); paintVideoChapter(); return; }
@@ -133,7 +135,11 @@ export const reportClientEvidence = String.raw`
       replayVideo = buildVideoPlayer(video); replayDurationFix = false;
       stage.append(replayVideo); player.append(stage);
       const controls = node('div', 'replay-controls row');
-      controls.append(node('p', 'small muted', '录像 ' + video.width + '×' + video.height + ' · ' + video.mimeType + ' · 录制时长 ' + clock(video.durationMs)), speed);
+      const pauses = record(data.cases[currentCase].flow).pauses || [];
+      const skipped = reason => pauses.filter(pause => !reason || pause.reason === reason).reduce((sum, pause) => sum + pause.endedAt - pause.startedAt, 0);
+      const reasons = [['awaiting_user', '等人'], ['off_page_work', '离页工作']].filter(entry => pauses.some(pause => pause.reason === entry[0])).map(entry => entry[1] + ' ' + clock(skipped(entry[0])));
+      const note = pauses.length ? ' · 已跳过空档 ' + clock(skipped()) + '（' + reasons.join('、') + '）；这些区间未录制画面' : '';
+      controls.append(node('p', 'small muted', '录像 ' + video.width + '×' + video.height + ' · ' + video.mimeType + ' · 回放时长 ' + clock(video.durationMs) + note), speed);
       player.append(controls);
     } else {
       replayVideo = undefined;

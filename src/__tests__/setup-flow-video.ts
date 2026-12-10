@@ -7,8 +7,10 @@ vi.mock('../daemon/flow-video-host.js', () => ({
     async prepare(): Promise<void> {}
     async start(): Promise<string> { return 'video/webm;codecs=vp9'; }
     async draw(): Promise<void> {}
-    async finish(): Promise<{ file: string; mimeType: string; durationMs: number; width: number; height: number; sha256: string }> {
-      return { file: 'flow.webm', mimeType: 'video/webm;codecs=vp9', durationMs: 0, width: 1440, height: 900, sha256: '0'.repeat(64) };
+    async pause(): Promise<number> { return Date.now(); }
+    async resume(): Promise<number> { return Date.now(); }
+    async finish(): Promise<{ file: string; mimeType: string; durationMs: number; width: number; height: number; sha256: string; endedAt: number }> {
+      return { file: 'flow.webm', mimeType: 'video/webm;codecs=vp9', durationMs: 0, width: 1440, height: 900, sha256: '0'.repeat(64), endedAt: Date.now() };
     }
     async close(): Promise<void> {}
   },

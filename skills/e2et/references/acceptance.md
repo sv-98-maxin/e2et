@@ -25,6 +25,8 @@ e2et report -s '<sid>' --title '<标题>'
 
 report 直接消费 trace，不依赖 IR。返回 `data.html/json/report_dir`，交付实际 HTML 路径；本轮已有 plan 时沿用。需要显式覆盖清单才创建 plan：非空、无重复的 group 字符串数组，由 report 的 `--plan '<file>'` 读取，缺项为 BLOCKED，计划外事实仍保留。
 
+页面阶段取证结束就 stop，再生成报告，不让录像包含写总结的空档。明确等人或离页工作时可以暂停录像；`cases[].flow.pauses` 保留各区间的 `startedAt/endedAt/reason`，原 action/request/assert 时间不改写。报告的“会话总时长”包含暂停，“回放时长”不包含；章节定位与高亮扣除暂停区间。暂停中的 stop 不恢复录制，且报告明确说明跳过的区间没有页面画面。暂停控制事件不是业务步骤或断言，不能改变 PASS/FAIL。
+
 plan 或 acceptance 启用时，必须有断言后完成态图，自动动作图不替代；截图未传 group 时可由 after 继承动作 group，核对归属与时序。无 plan/acceptance 时报告可用自动图。步骤有失败即 FAIL，无失败但断言、截图或所引用接口证据不足为 BLOCKED。
 
 汇总只消费已保存的 Source 原生报告：

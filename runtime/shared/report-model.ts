@@ -147,6 +147,7 @@ export interface ReportFlowVideo {
 export interface ReportFlow {
   startedAt: number;
   endedAt: number;
+  pauses?: import('./recording-time.js').RecordingPause[];
   frames?: ReportFlowFrame[];
   video?: ReportFlowVideo;
   truncated?: boolean;

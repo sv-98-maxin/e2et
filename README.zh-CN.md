@@ -110,6 +110,18 @@ node -e 'console.log(JSON.parse(require("node:fs").readFileSync(process.argv[1],
 
 plan 必须是非空 JSON 字符串数组，group 名非空且不重复，不是 steps 对象；名称须与 `--group` 完全一致。报告直接读取会话 trace，**不需要 IR**；打开 `data.html` 返回的真实 HTML 路径。PASS 只证明本次输入的检查范围。
 
+## 等人或离页工作时暂停录像
+
+当前阶段的页面证据收好后，等人确认或离页查代码、资料、等待构建部署时，明确暂停录像：
+
+```bash
+e2et session pause-recording -s "$sid" --reason awaiting_user
+# 如果是离页工作，则改用这一种原因：
+e2et session pause-recording -s "$sid" --reason off_page_work
+```
+
+两种原因选一个，确认 `data.recording === "paused"`。页面操作、当前 UI 观察/断言、截图和正式采样会先自动恢复再执行；读旧日志、历史 API 证据和已保存快照不唤醒，JavaScript 即使 `--observe` 也保守恢复。恢复失败时请求不执行。页面加载、重试、故障复现和稳定性观测不因画面静止而暂停。页面阶段完成就 stop 后再生成报告/总结；stop 会结束会话，暂停仍受原有空闲超时约束。报告保留原始时间，录像跳过标记区间，章节同步映射到短录像，不能据此证明暂停期间的页面行为。
+
 ## 诊断失败并附注报告
 
 保留原 Source 报告（`data.json`）或回放事实报告（`data.report.facts_json` 或 `error.evidence.facts_json`）。原请求、响应、Console 与源码已足够时直接附注；只有需要运行时变量时才创建独立调试会话。新会话取得的值只能作为复现证据，不能冒充原会话现场。

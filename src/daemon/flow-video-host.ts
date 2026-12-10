@@ -13,6 +13,7 @@ export interface FlowVideoDescriptor {
   width: number;
   height: number;
   sha256: string;
+  endedAt: number;
 }
 
 export interface FlowVideoHostOptions {
@@ -27,11 +28,12 @@ interface HostFinish {
   width: number;
   height: number;
   chunkCount: number;
+  endedAt: number;
 }
 
 const FLOW_VIDEO_SCRIPT = String.raw`
 (() => {
-  const state = { canvas: null, context: null, stream: null, recorder: null, chunks: [], startedAt: 0, mimeType: '' };
+  const state = { canvas: null, context: null, stream: null, recorder: null, chunks: [], startedAt: 0, pausedAt: null, skippedMs: 0, mimeType: '' };
   function chooseMime() {
     for (const type of ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm']) {
       if (typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(type)) return type;
@@ -72,6 +74,28 @@ const FLOW_VIDEO_SCRIPT = String.raw`
       state.context.drawImage(image, 0, 0, state.canvas.width, state.canvas.height);
       return timestamp;
     },
+    pause() {
+      const recorder = state.recorder;
+      if (!recorder || recorder.state !== 'recording') throw new Error('录制不能暂停');
+      return new Promise((resolve, reject) => {
+        recorder.onerror = event => reject(event.error || new Error('MediaRecorder 失败'));
+        recorder.onpause = () => { state.pausedAt = performance.now(); resolve(Date.now()); };
+        recorder.pause();
+      });
+    },
+    resume() {
+      const recorder = state.recorder;
+      if (!recorder || recorder.state !== 'paused') throw new Error('录制不能恢复');
+      return new Promise((resolve, reject) => {
+        recorder.onerror = event => reject(event.error || new Error('MediaRecorder 失败'));
+        recorder.onresume = () => {
+          state.skippedMs += performance.now() - state.pausedAt;
+          state.pausedAt = null;
+          resolve(Date.now());
+        };
+        recorder.resume();
+      });
+    },
     finish() {
       const recorder = state.recorder;
       if (!recorder) throw new Error('录制尚未开始');
@@ -82,7 +106,8 @@ const FLOW_VIDEO_SCRIPT = String.raw`
             if (state.stream) state.stream.getTracks().forEach(track => track.stop());
             resolve({
               mimeType: state.mimeType,
-              durationMs: performance.now() - state.startedAt,
+              durationMs: (state.pausedAt ?? performance.now()) - state.startedAt - state.skippedMs,
+              endedAt: Date.now(),
               width: state.canvas.width,
               height: state.canvas.height,
               chunkCount: state.chunks.length,
@@ -166,13 +191,27 @@ export class FlowVideoHost {
     await this.session.evaluate(`window.__e2etFlowVideo.draw(${JSON.stringify(data)},${Math.round(timestamp)})`);
   }
 
+  async pause(): Promise<number> {
+    if (!this.session || !this.started) throw new Error('流程录制尚未开始');
+    const at = await this.session.evaluate<number>('window.__e2etFlowVideo.pause()');
+    if (!Number.isFinite(at)) throw new Error('原生暂停未返回有效时刻');
+    return at;
+  }
+
+  async resume(): Promise<number> {
+    if (!this.session || !this.started) throw new Error('流程录制尚未开始');
+    const at = await this.session.evaluate<number>('window.__e2etFlowVideo.resume()');
+    if (!Number.isFinite(at)) throw new Error('原生恢复未返回有效时刻');
+    return at;
+  }
+
   async finish(dir: string): Promise<FlowVideoDescriptor> {
     if (!this.session || !this.started) throw new Error('流程录制尚未开始');
     this.started = false;
     const result = await this.session.evaluate<HostFinish>('window.__e2etFlowVideo.finish()');
     if (!result || !Number.isSafeInteger(result.chunkCount) || result.chunkCount <= 0
       || typeof result.mimeType !== 'string' || !Number.isFinite(result.durationMs)
-      || !Number.isFinite(result.width) || !Number.isFinite(result.height)) {
+      || !Number.isFinite(result.width) || !Number.isFinite(result.height) || !Number.isFinite(result.endedAt)) {
       throw new Error('MediaRecorder 未返回完整 WebM');
     }
     const file = 'flow.webm';
@@ -203,6 +242,7 @@ export class FlowVideoHost {
       width: Math.round(result.width),
       height: Math.round(result.height),
       sha256: hash.digest('hex'),
+      endedAt: result.endedAt,
     };
   }
 

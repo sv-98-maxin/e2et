@@ -24,7 +24,8 @@ import { PageCommands } from './page-commands.js';
 import { EvidenceCommands } from './evidence-commands.js';
 import { TargetCoordinator } from './targets.js';
 import { OBSERVER_SCRIPT } from './observer-script.js';
-import { FlowRecorder } from './flow-recorder.js';
+import { FlowRecorder, RecordingControlError } from './flow-recorder.js';
+import { shouldResumeRecording } from './recording-control.js';
 import { encodeLine, parseLine, type DaemonRequest, type DaemonResponse, type DaemonWaitStarted } from './protocol.js';
 import { readPackageVersion } from '../package-version.js';
 import { requestContext, releaseRequestInputs } from '../request-context.js';
@@ -127,6 +128,7 @@ export async function runDaemon(sessionId: string, opts: DaemonOptions): Promise
   if (snap().stopped) { await lifecycle.waitStopped(); return; }
 
   let ordinaryRequests = 0;
+  let debugRequests = 0;
   server = net.createServer((socket) => {
     let buf = '';
     const inFlight = new Map<number, AbortController>();
@@ -158,26 +160,42 @@ export async function runDaemon(sessionId: string, opts: DaemonOptions): Promise
           if (controller.signal.aborted || socket.destroyed) return;
           try { socket.write(encodeLine({ id: req.id, wait_deadline_ms: deadlineMs } satisfies DaemonWaitStarted)); } catch { /* socket 已断 */ }
         };
-        const route = (r: DaemonRequest): Promise<DaemonResponse> => {
+        const route = async (r: DaemonRequest): Promise<DaemonResponse> => {
           if (r.method === 'stop') {
-            if (runtime.networkTrace.isActionActive() || runtime.evidence.isSampling()) {
-              return Promise.resolve({ id: r.id, ok: false, error: { code: 'BUSY', message: 'action 或采样执行中，暂不能停止会话' } });
+            if (ordinaryRequests > 0 || runtime.networkTrace.isActionActive() || runtime.evidence.isSampling() || runtime.flow.isChanging()) {
+              return Promise.resolve({ id: r.id, ok: false, error: { code: 'BUSY', message: '页面命令、action、采样或录制切换中，暂不能停止会话' } });
             }
             return lifecycle.stop('pass', 10_000, true).then((result) => ({ id: r.id, ok: true, data: { session_id: sessionId, result } }));
           }
+          if (r.method === 'recording.pause') {
+            const debug = runtime.debug.snapshot();
+            if (ordinaryRequests > 0 || debugRequests > 0 || runtime.flow.isChanging() || runtime.networkTrace.isActionActive()
+              || runtime.evidence.isSampling() || debug.state === 'arming' || debug.control_error
+              || debug.operation?.status === 'running' || debug.operation?.cleanup_pending || debug.operation?.input_cleanup_complete === false) {
+              return { id: r.id, ok: false, error: { code: 'BUSY', message: '执行、采样、调试输入或录制切换尚未结束，不能暂停录像' } };
+            }
+            return { id: r.id, ok: true, data: { session_id: sessionId, ...await runtime.flow.pause(r.params?.reason) } };
+          }
+          const resume = shouldResumeRecording(r.method, r.params);
           if (r.method.startsWith('debug.')) {
             if (r.method === 'debug.enable' && ordinaryRequests > 0) return Promise.resolve({ id: r.id, ok: false, error: { code: 'BUSY', message: '普通页面读取或操作尚未结束，暂不能启用调试' } });
-            return runtime.debug.handle(r);
+            debugRequests++;
+            try { if (resume) await runtime.flow.resumeIfPaused(); return await runtime.debug.handle(r); }
+            finally { debugRequests--; }
           }
           if (runtime.debug.blocksOrdinaryActions() && /^(page|assert|capture|mock)\./.test(r.method)) {
             if (r.method === 'page.console' && !r.params?.frame) return runtime.pageCommands.handle({ ...r, params: { ...r.params, debug_cached: true } }, onWaitStarted);
             return Promise.resolve({ id: r.id, ok: false, error: { code: 'DEBUG_ACTIVE', message: '调试启用期间用 debug trigger 发动作；普通观察/断言需先 debug disable' } });
           }
           if (r.method.startsWith('page.')) {
-            ordinaryRequests++; return runtime.pageCommands.handle(r, onWaitStarted).finally(() => { ordinaryRequests--; });
+            ordinaryRequests++;
+            try { if (resume) await runtime.flow.resumeIfPaused(); return await runtime.pageCommands.handle(r, onWaitStarted); }
+            finally { ordinaryRequests--; }
           }
           if (r.method.startsWith('assert.') || r.method.startsWith('capture.') || r.method.startsWith('mock.')) {
-            ordinaryRequests++; return runtime.evidence.handle(r).finally(() => { ordinaryRequests--; });
+            ordinaryRequests++;
+            try { if (resume) await runtime.flow.resumeIfPaused(); return await runtime.evidence.handle(r); }
+            finally { ordinaryRequests--; }
           }
           return Promise.resolve({ id: r.id, ok: false, error: { code: 'UNKNOWN_METHOD', message: '未知方法: ' + r.method } });
         };
@@ -187,7 +205,7 @@ export async function runDaemon(sessionId: string, opts: DaemonOptions): Promise
           try {
             res = await route(req);
           } catch (e) {
-            res = { id: req.id, ok: false, error: { code: 'DAEMON_ERROR', message: redactText((e as Error).message) } };
+            res = { id: req.id, ok: false, error: { code: e instanceof RecordingControlError ? e.code : 'DAEMON_ERROR', message: redactText((e as Error).message) } };
           } finally {
             if (!await releaseRequestInputs()) {
               appendTraceEvent(sessionId, { t: 'input_cleanup_error', error: 'INPUT_RELEASE_FAILED' });

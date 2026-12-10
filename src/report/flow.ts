@@ -2,6 +2,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { e2etRoot } from '../daemon/session-meta.js';
 import type { ReportFlow, ReportFlowFrame, ReportFlowVideo } from '../shared/report-model.js';
+import { validRecordingPauses } from '../shared/recording-time.js';
 
 export function readReportFlow(sid: string, env: NodeJS.ProcessEnv, linkedPath: (file: string) => boolean): ReportFlow | undefined {
   const flowDir = path.resolve(e2etRoot(env), 'workspace', 'flow', sid);
@@ -39,10 +40,12 @@ export function readReportFlow(sid: string, env: NodeJS.ProcessEnv, linkedPath: 
       frames?: Array<{ file?: unknown; t?: unknown }>;
       video?: { file?: unknown; mimeType?: unknown; durationMs?: unknown; width?: unknown; height?: unknown };
       truncated?: unknown; droppedFrameCount?: unknown;
+      pauses?: unknown;
     };
     const startedAt = typeof raw.startedAt === 'number' && Number.isFinite(raw.startedAt) ? raw.startedAt : undefined;
     const endedAt = typeof raw.endedAt === 'number' && Number.isFinite(raw.endedAt) ? raw.endedAt : undefined;
     if (startedAt === undefined || endedAt === undefined) return undefined;
+    if (raw.pauses !== undefined && !validRecordingPauses(raw.pauses, startedAt, endedAt)) return undefined;
 
     let video: ReportFlowVideo | undefined;
     const rawVideo = raw.video;
@@ -72,6 +75,7 @@ export function readReportFlow(sid: string, env: NodeJS.ProcessEnv, linkedPath: 
     return {
       startedAt,
       endedAt,
+      ...(raw.pauses !== undefined ? { pauses: raw.pauses } : {}),
       ...(video ? { video } : {}),
       ...(frames.length ? { frames } : {}),
       ...(truncated ? { truncated: true, ...(droppedFrameCount ? { droppedFrameCount } : {}) } : {}),

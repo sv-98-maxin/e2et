@@ -1,6 +1,6 @@
 ---
 name: e2et
-description: 用 e2et 测试或操作网页、录制保存和回放用例、生成或汇总原生 HTML 报告。测试失败时读取原证据，必要时调试 JavaScript 异常和局部变量，并把原因及来源补进原生报告。也用于查询命令、导入 Cookie/storageState、复用 Chrome 登录态和处理 CLI 调用失败。
+description: 用 e2et 测试或操作网页、录制保存和回放用例、生成或汇总原生 HTML 报告。测试失败时读取原证据，必要时调试 JavaScript 异常和局部变量，并把原因及来源补进原生报告。也用于等人或离页工作时暂停录像、查询命令、导入 Cookie/storageState、复用 Chrome 登录态和处理 CLI 调用失败。
 metadata:
   version: "0.5.0"
   author: shenwei
@@ -79,6 +79,25 @@ e2et page screenshot -s "$sid" --intent '恢复面板可见态' --group recovery
 ```
 
 等待与断言是两次读取，文案可能在中间消失。选择任务真正关心且能持续观察的信号；无法取到瞬时证据就保留缺口，不重发写操作，也不把“后来不见了”断言成业务故障。
+
+## 录制阶段：继续、暂停、收尾
+
+当前阶段的页面证据收好后，下一步必须等人回复、补信息或确认，先暂停录像再提问；明确离页查代码、文档、分析旧日志或等待构建部署，也先暂停。两类原因选一个：
+
+```bash
+# 等人回复
+e2et session pause-recording -s "$sid" --reason awaiting_user
+# 离页工作，当前页面无需持续观测
+e2et session pause-recording -s "$sid" --reason off_page_work
+```
+
+- 必须确认 `ok=true` 且 `data.recording === "paused"`，不能只说“已暂停”。`BUSY` 表示执行、采样、未释放调试输入或录制转换还未结束；`NOT_READY` 表示尚未打开页面。保留错误，不中断正式观测来凑暂停成功。
+- 恢复是自动的：下一条页面操作、当前 UI 观察/断言、截图、实时数据读取、`assert stable`、mock 变更或会改变执行的 debug 命令，会先恢复录像再执行。恢复失败时业务命令不执行，保留 `RECORDING_ERROR`，不重发写操作。
+- 只读旧证据不会唤醒：page console、历史 request/API 断言与 capture api、`assert data --value-ref`、debug state/scopes/object/source；commands、session list、report、case build 也不恢复。`page execute` 即使带 `--observe` 仍保守恢复，不猜脚本是否影响画面。
+- 不因没有点击、画面静止、后台窗口、Agent 思考或调试器异常暂停自动停录。加载、请求等待、重试、卡死、自恢复、稳定性窗口以及用户明确要求录下的手动复现，都保留录制。
+- “观察满 N 秒，看会不会恢复”使用[固定录像观察窗](references/operations.md#固定录像观察窗与不变量采样)的宿主 deadline 编排。stable 只检查不变量，会提前 FAIL；它提前返回时，原 FAIL 留下，录像继续到原 deadline 后才做终态取证与离页分析。
+- 断言与终态截图完成，当前页面阶段已经结束，只剩生成报告或写总结，直接 `session stop` 后 report；用户取消或当前 run 不再继续也按原规则收尾。stop 会回收会话，不是“只停录像、保留浏览器”。交互登录仍按身份手册结束旧 run 后处理。
+- 重复 pause 幂等，不拆段或改写已经进入的原因。暂停不延长会话寿命；在暂停中 stop 直接结束已录内容，不恢复或补录暂停中的画面。报告显示原始会话时间、短录像时间和跳过的原因；不能用短录像证明暂停期间的页面行为。
 
 ## 原字段、跨刷新与时间窗口
 

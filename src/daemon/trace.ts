@@ -134,6 +134,7 @@ function projectTraceEvent(event: Record<string, unknown>): Record<string, unkno
 }
 const EMPTY_SET = new Set<string>();
 const CONTRACT_KEYS_BY_TYPE: Record<string, ReadonlySet<string>> = {
+  recording: new Set(['t','id','ts','kind','reason']),
   action: new Set(['t','id','ts','ts_end','kind','intent','group','nav','args','value','save_as','creates','target','frame','settled_by','requests','result','execute_result','resolved_tab','replayable','resolved_value','output_value','saved_value','source_action']),
   assert: new Set(['t','id','ts','ts_end','after','kind','group','check_id','expect','actual','pass','status','executed','evidence','target','within','value','read_mode','observation_ref','replayable','frame']),
   capture: new Set(['t','id','ts','ts_end','after','group','from','as','value','path','lineage','target','read_mode','replayable','result','frame']),
