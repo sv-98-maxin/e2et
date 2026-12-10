@@ -10,6 +10,8 @@ export async function handleDebug(d: Deps, argv: string[]): Promise<number> {
   if (!command) return emitError(d, 'USAGE', '未知 debug 子命令', 'e2et commands debug --json', EXIT_USAGE);
   const { values, errors } = parseArgs(argv.slice(1), command.args);
   if (errors.length) return emitError(d, 'USAGE', errors.join('; '), undefined, EXIT_USAGE);
+  if (command.subcommand === 'enable' && argv.slice(1).filter(arg => arg === '--breakpoint' || arg.startsWith('--breakpoint=')).length > 1)
+    return emitError(d, 'USAGE', '--breakpoint 一次最多一个；变更断点前先 disable', undefined, EXIT_USAGE);
   const params = Object.fromEntries(Object.entries(values).filter(([key]) => key !== '-s').map(([key, value]) => [key.slice(2).replaceAll('-', '_'), value]));
   try {
     if (command.subcommand === 'trigger') parseDebugTrigger(params);

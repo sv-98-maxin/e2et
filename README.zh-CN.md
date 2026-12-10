@@ -116,6 +116,8 @@ plan 必须是非空 JSON 字符串数组，group 名非空且不重复，不是
 
 ```bash
 e2et debug enable -s "$sid" --exceptions uncaught  # all 也暂停被捕获的异常
+e2et debug enable -s "$sid" --breakpoint 'http://127.0.0.1:PORT/logic.js:6'  # 普通行断点
+e2et debug enable -s "$sid" --breakpoint '/logic.js:6' --exceptions all      # path 按主文档 URL 解析
 e2et debug trigger -s "$sid" --action click --target 'role=button:加载' --intent '复现失败'
 e2et debug state -s "$sid"
 e2et debug scopes -s "$sid" --pause "$pause_id" --call-frame "$frame_ref"
@@ -124,7 +126,9 @@ e2et debug resume -s "$sid" --pause "$pause_id"
 e2et debug disable -s "$sid"
 ```
 
-首版调试绑定 `managed` 或 `chrome-profile` 自有浏览器的主文档。trigger 的 `--url`、`--target`、`--key` 三选一；`dispatched` 只表示输入已派发。后续使用返回的 pause、frame 与 object 引用。`complete=false`、脱敏、截断或读取失败都表示事实有缺口，不能补猜。源码坐标来自实际执行资源，CLI 不自动加载 source map。
+调试绑定 `managed` 或 `chrome-profile` 自有浏览器的主文档。trigger 的 `--url`、`--target`、`--key` 三选一；`dispatched` 只表示输入已派发。后续使用返回的 pause、frame 与 object 引用。`complete=false`、脱敏、截断或读取失败都表示事实有缺口，不能补猜。源码坐标来自实际执行资源，CLI 不自动加载 source map。
+
+`--breakpoint` 一次只接受一个：`http(s) URL` 或 URL path，加最后一个冒号后的 1-based 行号（CDP 内部转 0-based）。完整 URL 保留端口与查询字符串；path 按当前主文档 URL 解析，`about:blank` 等无 HTTP 文档时必须给完整 URL；不读本地源码、不按 basename 猜测。`state.breakpoint` 公开 requested/pending/resolved、实际解析行与命中身份；命中只认自有 `hitBreakpoints` ID（`reason` 可能是 `other`），iframe、Worker、工具脚本和外来断点仍拒绝。刷新后同一 CDP target 由 Chrome 自动重绑，不重复安装；换断点先 `debug disable` 再 enable。
 
 把 Agent 的结论写成诊断输入，绑定原报告实际存在的 run、case 与失败事件，再生成增强原生报告：
 
@@ -198,7 +202,7 @@ e2et commands session start --json
 | `session`、`page` | 会话生命周期、页面观察与操作 |
 | `assert`、`capture`、`mock` | 正式断言、取值与显式模拟响应 |
 | `report`、`report merge`、`report annotate` | Source 报告、原生报告汇总与有证据约束的失败诊断 |
-| `debug` | 异常暂停复现、源码/作用域检查、恢复与清理；永不可落 IR |
+| `debug` | 异常或单个普通行断点暂停、源码/作用域检查、恢复与清理；永不可落 IR |
 | `ir build`、`ir check`、`verify --compile-only` | trace 转 IR、完整证据诊断与编译 |
 | `verify [--save [--force]]`、`case list`、`case run` | 回放、按需保存、发现与运行用例 |
 

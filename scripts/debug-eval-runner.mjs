@@ -7,6 +7,9 @@ import { readJsonLines } from './debug-eval-score.mjs';
 import { fileDigest } from './debug-eval-boundary.mjs';
 import { modelOutcome } from './debug-eval-provider.mjs';
 
+export const executionStatus = (timedOut, code) => timedOut ? 'timed_out' : code === 0 ? 'completed' : 'failed';
+export const receiptExecution = run => ({ execution_status: run?.executionStatus ?? null, actual_status: run?.result?.status ?? null });
+
 export async function runDebugModel(context, prompt, options) {
   const { directory, protectedDirectory, profile, env } = context;
   fs.mkdirSync(path.join(directory, '.state', 'sqlite'), { recursive: true });
@@ -40,9 +43,10 @@ export async function runDebugModel(context, prompt, options) {
   const tokens = events.filter(event => event.type === 'turn.completed').reduce((sum, event) => sum + (event.usage?.input_tokens ?? 0) + (event.usage?.output_tokens ?? 0), 0);
   const outcome = modelOutcome(events, exit.code, timedOut), result = outcome.result;
   if (result) fs.writeFileSync(path.join(protectedDirectory, 'result.json'), JSON.stringify(result, null, 2), { mode: 0o600 });
-  fs.writeFileSync(path.join(protectedDirectory, 'timing.json'), JSON.stringify({ total_tokens: tokens, duration_ms: elapsedMs, timed_out: timedOut, ...exit }, null, 2));
+  const status = executionStatus(timedOut, exit.code);
+  fs.writeFileSync(path.join(protectedDirectory, 'timing.json'), JSON.stringify({ total_tokens: tokens, duration_ms: elapsedMs, timed_out: timedOut, execution_status: status, ...exit }, null, 2));
   const installationUnchanged = fileDigest(installationFile) === installationHash;
-  return { ...outcome, elapsedMs, exitCode: timedOut ? null : installationUnchanged ? exit.code : 1, timedOut, tokens, args, installationUnchanged, commandsSettled: exit.commandsSettled,
+  return { ...outcome, elapsedMs, exitCode: timedOut ? null : installationUnchanged ? exit.code : 1, timedOut, executionStatus: status, tokens, args, installationUnchanged, commandsSettled: exit.commandsSettled,
     observed_models: [...new Set(events.flatMap(event => event.model ? [event.model] : []))] };
 }
 

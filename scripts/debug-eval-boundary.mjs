@@ -36,7 +36,7 @@ export function freezeTree(root) {
 export function authorizeEvalCommand(args, config, sessions) {
   if (!Array.isArray(args) || !args.length || args.length > 80 || args.some(arg => typeof arg !== 'string' || arg.length > 64 * 1024)) throw new Error('命令参数无效');
   if (args.length === 1 && args[0] === '--version') return;
-  if (!['commands', 'setup', 'session', 'page', 'debug', 'report'].includes(args[0])) throw new Error('本次仅授权查询、调试及报告附注');
+  if (!['commands', 'setup', 'session', 'page', 'assert', 'debug', 'report'].includes(args[0])) throw new Error('本次仅授权查询、断言、调试及报告附注');
   const definitions = config.commands ?? commandDefinitions();
   const command = definitions.find(command => command.name === args[0] && command.subcommand === args[1])
     ?? definitions.find(command => command.name === args[0] && command.subcommand === undefined);
@@ -44,13 +44,14 @@ export function authorizeEvalCommand(args, config, sessions) {
   const parsed = parseArgs(args.slice(command.subcommand === undefined ? 1 : 2), command.args);
   if (parsed.errors.length) throw new Error(parsed.errors.join('; '));
   const values = parsed.values;
+  if (values['--expression'] !== undefined) throw new Error('评测未授权任意脚本执行');
   if (args[0] === 'debug' && !config.debug) throw new Error('本对照 run 未开放 debug');
   if (args[0] === 'session' && !['start', 'stop', 'list'].includes(args[1])) throw new Error('未授权该会话操作');
   if (args[0] === 'session' && args[1] === 'start'
     && (values['--auth'] !== 'imported' || values['--browser'] !== 'managed')) throw new Error('身份和浏览器固定为 imported + managed');
   if (args[0] === 'page' && !['open', 'click', 'press', 'state', 'console', 'read'].includes(args[1])) throw new Error('未授权页面写入或任意脚本执行');
   const sid = values['-s'];
-  if (['page', 'debug'].includes(args[0]) || args[0] === 'session' && args[1] === 'stop') {
+  if (['page', 'assert', 'debug'].includes(args[0]) || args[0] === 'session' && args[1] === 'stop') {
     if (!sessions.has(sid)) throw new Error('session 不属于本次实际创建的会话');
   }
   for (const arg of args) {
@@ -84,7 +85,10 @@ export function authorizeEvalCommand(args, config, sessions) {
       if (!Array.isArray(diagnosis?.evidence)) throw new Error('诊断需要 evidence 数组');
       for (const evidence of diagnosis.evidence) {
         if (typeof evidence?.kind !== 'string' || !['event', 'debug', 'code'].includes(evidence.kind)) throw new Error('证据 kind 必须是 event/debug/code 字符串');
-        if (evidence.kind === 'code') requireFile(evidence.file, [path.join(config.directory, 'inputs', 'source')], config.directory);
+        if (evidence.kind === 'code') {
+          if (typeof evidence.file !== 'string' || !evidence.file.trim()) throw new Error('代码证据必须提供 file；运行时证据请用 kind=debug 引用 evidence_id');
+          requireFile(evidence.file, [path.join(config.directory, 'inputs', 'source')], config.directory);
+        }
       }
     }
     return { reportFile, diagnosisBytes };

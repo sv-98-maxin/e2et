@@ -222,7 +222,7 @@ export class CdpSession {
     const ctx = requestContext.getStore();
     // 清理命令必须在取消后仍然发出，否则 override 会残留在页面上。
     const cleanup = inputCleanup || method === 'Runtime.releaseObject' || method === 'Runtime.releaseObjectGroup'
-      || method === 'Debugger.resume' || method === 'Debugger.disable'
+      || method === 'Debugger.resume' || method === 'Debugger.disable' || method === 'Debugger.removeBreakpoint'
       || method === 'Emulation.clearDeviceMetricsOverride'
       || (method === 'Page.handleJavaScriptDialog' && params.accept === false);
     if (!cleanup && ctx?.signal.aborted) return Promise.reject(ctx.signal.reason);

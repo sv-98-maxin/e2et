@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
 
 - Add managed Chrome debugging for uncaught and caught JavaScript exceptions, asynchronous triggers, pause state, scope/object/source inspection, resume, and deterministic cleanup.
+- Add a single main-document line breakpoint to `debug enable` (`--breakpoint '<http(s) URL|URL path>:<1-based line>'`). Complete URLs keep port and query; paths resolve against the main document URL. Pauses are accepted only for the owned CDP breakpoint ID, expose requested/pending/resolved and actual lines, survive URL-based rebinding after refresh without reinstalling, and reject iframe, worker, tool-script, and foreign hits.
 - Add `report annotate` to attach an Agent's cause, evidence, recommendation, and missing facts to the exact FAIL/BLOCKED case without changing the original result, assertions, events, screenshots, statistics, or source report bytes.
 - Permanently reject IR generation and validation for any session that successfully enabled debugging, including after later cleanup. Formal regression requires a new ordinary Source recording.
 
