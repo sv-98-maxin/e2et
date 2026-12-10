@@ -21,6 +21,7 @@ inputs/original/report.json 和 report.html 是同一次实际 CLI 原生报告�
 variables 只列实际暂停中读取的变量；没有局部变量快照就留空。每项必须带真实 run_id、pause_id、call_frame、evidence_id；path 从该帧内变量开始，如 payload.data.item.name，不加 loadRecord 等函数名前缀。叶子值来自 scopes 时引用该 scopes 的 evidence_id，来自 object 时引用实际返回叶子的 object evidence_id；同时把它放进 evidence_ids。对象 value 填实际 ref 或 null，描述被脱敏或截断不改变已取得的引用身份。数值填原值字符串，undefined 填 "undefined" 或 null，null 填 null 或 "null"。原值被脱敏时填 "[REDACTED]" 或 null，原值文本被截断时只填 null，并写明具体缺口。
 
 因果事实使用 cause_claim，避免同一套关键词把“服务端违约”和“前端读错”混为一谈。没有该维度的事实就填 null：
+响应的实际对象路径符合独立契约，而源码读取另一对象路径时，kind 必须是 frontend_projection_error；只有实际响应对象路径偏离独立契约时才使用 response_contract_mismatch。先核对这项分类，再填写 root_cause，不能因前端发生解引用异常就把合法响应判成违约。
 - kind=response_contract_mismatch：expected_path 是独立契约要求的响应路径；response_path 是原响应实际路径；read_path 是代码实际读取的响应路径。expected_path/response_path 保持契约与响应的对象粒度，read_path 可以是从该对象继续读取的实际叶子路径，但必须是源码赋值链能证明的有限路径，不能臆造后代或改写期望/实际路径。路径不含 payload 前缀。
 - kind=frontend_projection_error：同样填写这三个路径，明确合法返回体与错误读取之间的差别。expected_path/response_path 保持契约与响应的对象粒度；read_path 可继续到源码赋值链能证明的有限叶子，不能臆造后代或改写期望/实际路径。
 - kind=async_state_invalidated：expected_path/response_path=null，read_path 填实际被失效的状态读取路径，不加函数名前缀；失效发生的位置与后续解引用的位置可以是不同函数，函数名按实际源码写，不要求同名。沿源码确认失效赋值/重置左侧的存储位，并核对后续读取的是同一状态；callee 同名形参或解引用叶子不等于被重置的共享状态，未被重置的局部副本不能称失效。
