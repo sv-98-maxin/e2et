@@ -19,8 +19,9 @@ export function displayData(data: ReportData): ReportData {
   return {
     ...safeFields(data, ['title', 'url', 'summary', 'findings', 'links']),
     cases: data.cases.map(testCase => ({
-      ...safeFields(testCase, ['name', 'summary', 'url', 'findings', 'backendInfo', 'uiChecks', 'fixes', 'recording',
+      ...safeFields(testCase, ['name', 'summary', 'testNotes', 'url', 'findings', 'backendInfo', 'uiChecks', 'fixes', 'recording',
         'diagnostic_assertions', 'diagnostic_observations', 'diagnostic_events', 'failure_diagnoses']),
+      verification: testCase.verification && safeFields(testCase.verification, ['missing']),
       steps: testCase.steps.map(step => displayStep(step, data.report_schema_version === 2 && Boolean(testCase.images))),
       appendix: testCase.appendix?.map(step => displayStep(step, data.report_schema_version === 2 && Boolean(testCase.images))),
       flow: testCase.flow && {
@@ -47,7 +48,7 @@ export function displayData(data: ReportData): ReportData {
       },
       events: testCase.events?.map(event => {
         const keys = ['intent', 'target', 'args', 'input', 'valueSource', 'expect', 'resolvedExpected',
-          'actual', 'evidence', 'frame', 'error'] as const;
+          'actual', 'evidence', 'frame', 'context', 'error'] as const;
         return { ...safeFields(event, keys), redacted: event.redacted || keys.some(key =>
           Object.hasOwn(event, key) && projectReportValue(event[key]).redacted) };
       }),
@@ -56,14 +57,14 @@ export function displayData(data: ReportData): ReportData {
       acceptance: testCase.acceptance && {
         ...testCase.acceptance,
         document: { ...testCase.acceptance.document, scenarios: testCase.acceptance.document.scenarios.map(scenario => ({
-          ...safeFields(scenario, ['goal', 'source', 'preconditions', 'actions']),
+          ...safeFields(scenario, ['goal', 'source', 'preconditions', 'actions', 'trigger']),
           checks: scenario.checks.map(check => safeFields(check, ['title', 'method', 'expectation'])),
         })) },
       },
       acceptanceCoverage: testCase.acceptanceCoverage && {
         ...testCase.acceptanceCoverage,
         scenarios: testCase.acceptanceCoverage.scenarios.map(scenario => ({
-          ...safeFields(scenario, ['goal']), checks: scenario.checks.map(check => safeFields(check, ['expectation'])),
+          ...safeFields(scenario, ['goal']), checks: scenario.checks.map(check => safeFields(check, ['expectation', 'missing'])),
         })),
       },
     })),

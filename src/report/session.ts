@@ -6,7 +6,8 @@ import type { OperationResult } from '../operation-result.js';
 import { buildReportApis } from './apis.js';
 import { renderReportHtml } from '../shared/report-render.js';
 import type { ReportCase, ReportData, ReportStep, ReportStepApi } from '../shared/report-model.js';
-import { projectReportValue } from '../shared/acceptance.js';
+import { projectReportValue, reportVerification } from '../shared/acceptance.js';
+import { UI_ASSERT_KINDS } from '../shared/report-verification.js';
 import { AcceptanceInputError, readAcceptanceSnapshot } from './acceptance.js';
 import { SourceFactsError, buildSourceFacts, projectSourceRecord, type SourceFacts } from './source-facts.js';
 import { linkedPath } from '../path-safety.js';
@@ -285,10 +286,13 @@ export function generateSessionReport(env: NodeJS.ProcessEnv, sid: string, optio
     const lastValidation = Math.max(-1, ...b.evidence.filter(e => e.t !== 'screenshot').map(e => events.indexOf(e)));
     const lastAction = Math.max(-1, ...b.owned.map(e => events.indexOf(e)));
     const completion = b.evidence.filter(e => e.t === 'screenshot' && events.indexOf(e) > Math.max(lastValidation, lastAction)).at(-1);
+    const hasUi = assertions.some(assertion => (UI_ASSERT_KINDS as readonly string[]).includes(String(assertion.kind)));
+    const requireStepCompletion = hasUi && requireCompletion && !sourceFacts.acceptance;
+    const displayShot = sourceFacts.acceptance ? b.evidence.filter(e => e.t === 'screenshot').at(-1) : completion;
     const lastAuto = b.related.filter(e => e.screenshot_path || e.screenshot_error).at(-1);
     let screenshot: string | undefined;
     let screenshotNotice: string | undefined;
-    const image = completion ?? lastAuto;
+    const image = displayShot ?? lastAuto;
     if (image?.error || image?.screenshot_error) screenshotNotice = `截图失败：${String(image.error ?? image.screenshot_error)}`;
     else if (image) {
       const imageEventId = sourceFacts.traceEventIds.get(image) + (image.t === 'action' ? ':screenshot' : '');
@@ -296,20 +300,24 @@ export function generateSessionReport(env: NodeJS.ProcessEnv, sid: string, optio
       const imageError = sourceFacts.events.find(event => event.id === imageEventId)?.error;
       if (imageError) screenshotNotice = `截图失败：${imageError.message}`;
     }
-    if (!screenshotNotice && !screenshot) screenshotNotice = '截图缺失';
-    if (requireCompletion && !completion) screenshotNotice = `${screenshotNotice ? screenshotNotice + '；' : ''}完成态截图缺失（自动动作截图不能替代断言后截图）`;
+    if (hasUi && !screenshotNotice && !screenshot) screenshotNotice = '截图缺失';
+    if (requireStepCompletion && !completion) screenshotNotice = `${screenshotNotice ? screenshotNotice + '；' : ''}完成态截图缺失（自动动作截图不能替代断言后截图）`;
     const associated = new Set([...b.owned, ...b.evidence].flatMap(event => {
       const id = sourceFacts.traceEventIds.get(event);
       return id ? event.t === 'action' ? [id, `${id}:screenshot`] : [id] : [];
     }));
     const eventIds = sourceFacts.events.filter(event => associated.has(event.id)).map(event => event.id);
     const waitIds = b.owned.flatMap(a => Array.isArray(a.explicit_wait_api) ? a.explicit_wait_api.flatMap((w: Ev) => typeof w.req_id === 'string' ? [w.req_id] : []) : []);
-    const referenced = [...new Set([...b.evidence.flatMap(idsOf), ...waitIds])];
+    const trigger = sourceFacts.acceptance?.document.scenarios.find(scenario => scenario.id === b.name)?.trigger;
+    const triggerIds = trigger?.kind === 'api' ? requestEvents.filter(request => request.method === trigger.method && request.path === trigger.path
+      && b.owned.some(action => action.id === request.triggered_by)).map(request => String(request.id)) : [];
+    const requiredRefs = [...new Set([...b.evidence.flatMap(idsOf), ...waitIds])];
+    const referenced = [...new Set([...requiredRefs, ...triggerIds])];
     const apis = buildApis(referenced);
-    const missingApi = referenced.some(id => !apis.some(a => a.reqId === id && a.respBody));
+    const missingApi = requiredRefs.some(id => !apis.some(a => a.reqId === id && a.respBody));
     if (missingApi) facts.push('引用接口的原始响应证据缺失');
     const status: ReportStep['status'] = fail ? 'fail' : !assertions.length || assertions.some(assertion => assertion.status === 'not_run')
-      || timeout || !screenshot || (requireCompletion && !completion) || missingApi ? 'blocked' : 'pass';
+      || timeout || (hasUi && !screenshot) || (requireStepCompletion && !completion) || missingApi ? 'blocked' : 'pass';
     const first = b.related[0], last = b.related.at(-1);
     const ms = Number(last?.ts_end ?? last?.ts ?? 0) - Number(first?.ts ?? 0);
     const execute = b.related.filter(a => a.kind === 'execute' && Object.hasOwn(a, 'execute_result')).at(-1);
@@ -317,7 +325,7 @@ export function generateSessionReport(env: NodeJS.ProcessEnv, sid: string, optio
       observation: facts.join('；'), duration: ms > 0 ? `${ms}ms` : '', assertDetails: details,
       assertions: assertions.map(projectSourceRecord), captures: captures.map(projectSourceRecord), actionIds: b.related.map(a => String(a.id)), eventIds, apis,
       ...(screenshot ? { screenshot } : {}), ...(screenshotNotice ? { screenshotNotice } : {}),
-      ...(completion ? { screenshotPath: String(completion.path), screenshotAfter: String(completion.after) } : {}),
+      ...(displayShot ? { screenshotPath: String(displayShot.path), screenshotAfter: String(displayShot.after) } : {}),
       ...(execute ? { executeResult: { json: JSON.stringify(projectReportValue(execute.execute_result).value) ?? '缺失', truncated: (execute.execute_result as Ev)?._truncated === true } } : {}),
     };
   }
@@ -367,15 +375,16 @@ export function generateSessionReport(env: NodeJS.ProcessEnv, sid: string, optio
   steps = steps.map(step => {
     const scenario = acceptanceCoverage?.scenarios.find(item => item.id === step.group);
     if (!scenario || step.status === 'fail') return step;
-    const unverified = scenario.checks.filter(check => check.status === 'unbound' || check.status === 'not_run');
+    const unverified = scenario.checks.filter(check => check.status === 'unbound' || check.status === 'not_run' || check.status === 'unverified');
     return { ...step, action: format(step.action),
       status: scenario.result === 'FAIL' ? 'fail' as const : scenario.result === 'UNVERIFIED' ? 'blocked' as const : step.status,
       observation: unverified.length ? `${step.observation}；未验证检查：${unverified.map(check => check.id).join(', ')}` : step.observation,
     };
   });
-  const conclusion = sourceFacts.run.status === 'FAIL' || acceptanceCoverage?.result === 'FAIL' || steps.some(step => step.status === 'fail') ? 'FAIL'
+  const verification = reportVerification({ events: sourceFacts.events, images: sourceFacts.images, acceptance: sourceFacts.acceptance, acceptanceCoverage });
+  const conclusion = sourceFacts.run.status === 'FAIL' || acceptanceCoverage?.result === 'FAIL' || verification.result === 'FAIL' || steps.some(step => step.status === 'fail') ? 'FAIL'
     : sourceFacts.run.status === 'BLOCKED' || acceptanceCoverage?.result === 'UNVERIFIED' || !steps.length || steps.some(step => step.status === 'blocked')
-      || sourceFacts.events.some(event => event.type === 'screenshot' && event.status === 'error') ? 'BLOCKED' : 'PASS';
+      || verification.result === 'BLOCKED' ? 'BLOCKED' : 'PASS';
   const asserts = business.flatMap(b => b.evidence.filter(e => e.t === 'assert'));
   const allAsserts = events.filter(event => event.t === 'assert');
   const assertTotal = allAsserts.length, assertPass = allAsserts.filter(event => event.pass === true).length;
@@ -412,7 +421,8 @@ export function generateSessionReport(env: NodeJS.ProcessEnv, sid: string, optio
   };
   const flow = readReportFlow(sid, env, linkedPath);
   const reportCase: ReportCase = { id: 'TC-01', name: title, result: conclusion, steps,
-    events: sourceFacts.events, images: sourceFacts.images, ...(flow ? { flow } : {}), run: sourceFacts.run, sessionResult: sourceFacts.run.status,
+    ...(options.summary?.trim() ? { testNotes: format(options.summary) } : {}),
+    events: sourceFacts.events, images: sourceFacts.images, ...(flow ? { flow } : {}), run: sourceFacts.run, sessionResult: sourceFacts.run.status, verification,
     ...(sourceFacts.acceptance ? { acceptance: sourceFacts.acceptance, acceptanceCoverage } : {}),
     ...(appendix.length ? { appendix } : {}), ...(findingsList.length ? { findings: findingsList } : {}), ...(backendInfo ? { backendInfo } : {}) };
   const executed = actionEvents.filter(a => (a.result as Ev)?.ok === true).length;
@@ -426,7 +436,8 @@ export function generateSessionReport(env: NodeJS.ProcessEnv, sid: string, optio
     `${steps.filter(s => s.status === 'pass').length}/${steps.length} 业务步骤通过`,
     assertionSummary,
     coverageBoundary,
-    ...(acceptanceCoverage ? [`需求检查绑定 ${acceptanceCoverage.bound}/${acceptanceCoverage.total}；需求覆盖 ${acceptanceCoverage.result}`] : []),
+    `页面验收 ${verification.ui.passed}/${verification.ui.total}；辅助事实 ${verification.support.passed}/${verification.support.total}；证据核销 ${verification.result}`,
+    ...(acceptanceCoverage ? [`已声明检查绑定 ${acceptanceCoverage.bound}/${acceptanceCoverage.total}；声明检查 ${acceptanceCoverage.result}`] : []),
     ...(options.summary ? [`补充说明：${options.summary}`] : []),
   ];
   const reportData: ReportData = { report_schema_version: 2, title, url, env: envStr, result: conclusion, summary: format(summaryParts.join('；')),

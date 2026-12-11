@@ -42,6 +42,35 @@ function acceptanceReport(): ReportData {
   return data;
 }
 describe('报告交互合同', () => {
+  it.each(['PASS', 'FAIL', 'BLOCKED'] as const)('测试方补充说明在正文展示，不改变原 %s 或执行事实', result => {
+    const data = report([testCase('修复验收', result)]);
+    data.result = result;
+    data.cases[0].testNotes = '测试方应用补丁并重启 Agent（a7），再从 UI 重试（a8）。\n版本未采集；<b>代码说明</b> token=summary-secret';
+    const before = structuredClone(data), dom = renderDom(data);
+    const summary = dom.el('context').querySelector('.test-summary');
+    expect(summary).not.toBeNull();
+    expect(summary!.textContent).toContain('测试说明（测试方补充）');
+    expect(summary!.textContent).toContain('测试方应用补丁并重启 Agent（a7）');
+    expect(summary!.textContent).toContain('<b>代码说明</b>');
+    expect(summary!.querySelector('b')).toBeNull();
+    expect(summary!.textContent).not.toContain('summary-secret');
+    expect(dom.el('execution').textContent).toContain(result);
+    expect(data).toEqual(before);
+    expect(dom.payload.cases[0].events).toEqual(before.cases[0].events!.map(event => ({ ...event, redacted: false })));
+  });
+
+  it('切换用例清除上一份测试说明，未提供说明时不生成空区块', () => {
+    const data = report([testCase('修复验收'), testCase('普通查询')]);
+    data.cases[0].testNotes = '测试方换代码后重新验证，提交号未采集。';
+    const dom = renderDom(data);
+    expect(dom.el('context').textContent).toContain('测试方换代码');
+    dom.el('cases').querySelectorAll('.case-row')[1].click();
+    expect(dom.el('context').querySelector('.test-summary')).toBeNull();
+    expect(dom.el('context').textContent).not.toContain('测试方换代码');
+    const withoutNotes = report(); withoutNotes.cases[0].summary = '1/1 业务步骤通过';
+    expect(renderDom(withoutNotes).el('context').querySelector('.test-summary')).toBeNull();
+  });
+
   it('失败诊断展示根因与来源，切换案例时不串结论、不改 FAIL', () => {
     const data = report([testCase('库存', 'FAIL'), testCase('查询', 'PASS')]);
     data.cases[0].failure_diagnoses = [{ run_id: 'run-original', case_id: '库存', failure_event_id: 'as1', status: 'located', origin: 'reproduction',

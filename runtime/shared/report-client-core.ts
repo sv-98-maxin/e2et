@@ -1,4 +1,5 @@
 import { reportAssertionProjection } from './report-client-checks.js';
+import { UI_ACTION_KINDS } from './report-verification.js';
 
 /**
  * 报告页浏览器脚本片段 1/3：数据、状态、覆盖判定。
@@ -30,6 +31,8 @@ export const reportClientCore = String.raw`
   const isBusiness = event => businessTypes.has(event.type) || ['fail', 'error'].includes(event.status);
   const timelineOf = events => { const business = events.filter(isBusiness); return business.length ? business : events; };
   const actionNames = { open: '打开页面', refresh: '刷新页面', click: '点击', fill: '填写', type: '输入', press: '按键', execute: '执行脚本', hover: '悬停', scroll: '滚动', select: '选择', upload: '上传', wait: '等待', screenshot: '截图' };
+  const uiActionKinds = new Set(${JSON.stringify(UI_ACTION_KINDS)});
+  const isUiAction = event => event.type === 'action' && uiActionKinds.has(event.kind);
   const debugOpNames = { trigger: '触发调试', paused: '命中断点', resumed: '恢复执行', resume: '恢复执行', enable: '开启调试', disable: '关闭调试' };
   const replayChapterKinds = new Set(['debug:trigger', 'debug:paused', 'debug:resumed', 'debug:disable']);
   const isReplayChapter = event => event.type === 'action' || replayChapterKinds.has(event.kind);
@@ -41,7 +44,7 @@ export const reportClientCore = String.raw`
     const assertions = events.filter(event => event.type === 'assert');
     const screenshots = events.filter(event => event.type === 'screenshot');
     const meta = [];
-    if (actions.length) meta.push(actions.length + ' 个步骤');
+    if (actions.length) meta.push(actions.filter(isUiAction).length + ' 个UI操作 · ' + actions.filter(event => !isUiAction(event)).length + ' 个辅助执行');
     if (assertions.length) meta.push(assertions.filter(event => status(event) === 'pass').length + '/' + assertions.length + ' 断言');
     if (screenshots.length) meta.push(screenshots.length + ' 张截图');
     return {
@@ -52,10 +55,13 @@ export const reportClientCore = String.raw`
   const scopes = [];
   let currentCase = 0, selectedCheck, lastFocus;
 
-  function boundEvents(caseIndex, scenario, check) {
+  function checkCoverage(caseIndex, scenario, check) {
     const coverage = data.cases[caseIndex].acceptanceCoverage;
     const entry = coverage && coverage.scenarios.find(item => item.id === scenario.id);
-    const binding = entry && entry.checks.find(item => item.id === check.id);
+    return entry && entry.checks.find(item => item.id === check.id);
+  }
+  function boundEvents(caseIndex, scenario, check) {
+    const binding = checkCoverage(caseIndex, scenario, check);
     return allEvents[caseIndex].filter(event => event.type === 'assert' && event.group === scenario.id && (
       binding ? binding.eventIds.includes(event.id) : event.checkId === check.id));
   }
@@ -93,41 +99,50 @@ export const reportClientCore = String.raw`
     const wholeCase = scope.group === undefined && !scope.scenario;
     const steps = wholeCase ? testCase.steps.concat(testCase.appendix || []) : testCase.steps.filter(step => scope.group !== undefined && step.group === scope.group);
     const coverage = scope.scenario && testCase.acceptanceCoverage && testCase.acceptanceCoverage.scenarios.find(scenario => scenario.id === scope.scenario.id);
-    const checks = scope.scenario ? scope.scenario.checks.map(check => planState(boundEvents(scope.caseIndex, scope.scenario, check))) : [];
+    const checks = scope.scenario ? scope.scenario.checks.map(plan => entryState({ scope, plan, coverage: checkCoverage(scope.caseIndex, scope.scenario, plan), events: boundEvents(scope.caseIndex, scope.scenario, plan) })) : [];
     if (wholeCase && testCase.result === 'FAIL' || steps.some(step => step.status === 'fail' || step.sourceStatus === 'fail')
-      || scope.allEvents.some(event => ['fail', 'error'].includes(status(event))) || coverage && coverage.result === 'FAIL' || checks.includes('fail')) return 'fail';
+      || scope.allEvents.some(event => ['fail', 'error'].includes(status(event))) || coverage && coverage.result === 'FAIL' || checks.some(state => ['fail', 'error'].includes(state))) return 'fail';
     if (wholeCase && testCase.result === 'BLOCKED' || steps.some(step => step.status === 'blocked' || step.sourceStatus === 'blocked')) return 'blocked';
     if (!scope.events.length || scope.allEvents.some(event => status(event) === 'not_run')
-      || scope.scenario && (!checks.length || checks.includes('unverified') || coverage && coverage.result === 'UNVERIFIED')) return 'unverified';
+      || scope.scenario && (!checks.length || checks.some(state => ['unverified', 'not_run'].includes(state)) || coverage && coverage.result === 'UNVERIFIED')) return 'unverified';
     return 'pass';
   }
+  function executionResult(testCase) { return testCase.sessionResult || testCase.run && testCase.run.status || testCase.result; }
+  function verificationState(testCase) {
+    if (testCase.result === 'FAIL' || executionResult(testCase) === 'FAIL' || testCase.sourceResult === 'FAIL' || testCase.source && testCase.source.result === 'FAIL') return 'fail';
+    if (testCase.result === 'BLOCKED' || testCase.sourceResult === 'BLOCKED' || testCase.source && testCase.source.result === 'BLOCKED') return 'blocked';
+    return testCase.verification ? testCase.verification.result.toLowerCase() : 'unverified';
+  }
+  function scopeTrigger(scope) {
+    const testCase = data.cases[scope.caseIndex];
+    const trigger = testCase.verification && testCase.verification.triggers.find(item => item.group === scope.group);
+    if (trigger) return trigger;
+    const coverage = scope.scenario && testCase.acceptanceCoverage && testCase.acceptanceCoverage.scenarios.find(item => item.id === scope.scenario.id);
+    return coverage && coverage.triggerStatus ? { kind: scope.scenario.trigger && scope.scenario.trigger.kind, status: coverage.triggerStatus, actionIds: coverage.triggerActionIds || [] } : undefined;
+  }
   function coverageSummary() {
-    const passedCases = data.cases.filter(testCase => testCase.result === 'PASS').length;
-    const failedCases = data.cases.filter(testCase => testCase.result === 'FAIL').length;
-    const blockedCases = data.cases.filter(testCase => testCase.result === 'BLOCKED').length;
-    get('execution').replaceChildren(badge(data.result.toLowerCase(), '整份报告 ' + data.result),
+    const caseResults = data.cases.map(executionResult);
+    const passedCases = caseResults.filter(result => result === 'PASS').length;
+    const failedCases = caseResults.filter(result => result === 'FAIL').length;
+    const blockedCases = caseResults.filter(result => result === 'BLOCKED').length;
+    const original = data.cases.every(testCase => testCase.sessionResult || testCase.run) ? failedCases ? 'FAIL' : blockedCases ? 'BLOCKED' : 'PASS' : data.result;
+    get('execution').replaceChildren(badge(original.toLowerCase(), '原始执行结果 ' + original),
       node('span', 'small muted', '用例 ' + passedCases + '/' + data.cases.length + ' 通过'),
       node('span', 'small muted', failedCases ? failedCases + ' 个失败' : blockedCases ? blockedCases + ' 个阻断' : '全部通过'));
-    const checks = data.cases.flatMap((testCase, caseIndex) => testCase.acceptance ? testCase.acceptance.document.scenarios.flatMap(scenario =>
-      scenario.checks.map(check => planState(boundEvents(caseIndex, scenario, check)))) : []);
-    const provided = data.cases.filter(testCase => testCase.acceptance).length;
-    const incomplete = provided !== data.cases.length || data.cases.some(testCase => testCase.acceptanceCoverage && testCase.acceptanceCoverage.result === 'UNVERIFIED')
-      || scopes.some(scope => scope.scenario && ['unverified', 'blocked'].includes(scopeState(scope)));
-    const state = checks.includes('fail') || data.cases.some(testCase => testCase.acceptanceCoverage && testCase.acceptanceCoverage.result === 'FAIL')
-      ? 'fail' : incomplete || !checks.length || checks.includes('unverified') ? 'unverified' : 'pass';
-    if (provided) {
-      get('coverage').replaceChildren(badge(state, '需求覆盖 ' + (state === 'pass' ? '计划项已核对' : states[state])),
-        node('span', 'small muted', checks.filter(item => item === 'pass').length + '/' + checks.length + ' 计划检查通过'));
-    } else if (data.coverage) {
-      const total = data.coverage.plan ? data.coverage.plan.length : data.coverage.executed.length;
-      get('coverage').replaceChildren(
-        badge(data.coverage.missing.length ? 'unverified' : 'pass', data.coverage.plan ? '覆盖计划 ' + data.coverage.executed.length + '/' + total + ' 已执行' : '已执行 ' + total + ' 个场景'),
-        node('span', 'small muted', '缺失 ' + data.coverage.missing.length + ' · 计划外 ' + data.coverage.unplanned.length));
-    } else {
-      get('coverage').replaceChildren(node('span', 'small muted', '未提供覆盖计划'));
-    }
+    const verified = data.cases.map(testCase => testCase.verification).filter(Boolean), unknown = data.cases.length - verified.length;
+    const results = data.cases.map(verificationState);
+    const state = data.result === 'FAIL' || results.includes('fail') ? 'fail' : data.result === 'BLOCKED' || results.includes('blocked') ? 'blocked' : unknown ? 'unverified' : 'pass';
+    const ranges = [...new Set(verified.map(item => item.scope === 'declared' ? '已声明验收项' : '已观测断言'))];
+    const count = role => verified.reduce((sum, item) => ({ total: sum.total + item[role].total, passed: sum.passed + item[role].passed }), { total: 0, passed: 0 });
+    const ui = count('ui'), support = count('support');
+    get('coverage').replaceChildren(badge(state, '验收结论 ' + (state === 'unverified' ? '未核销' : state.toUpperCase())),
+      node('span', 'small muted', unknown ? '结果范围未知 · ' + verified.length + '/' + data.cases.length + ' 用例提供核销结果' : '结果范围 · ' + ranges.join(' / ')),
+      node('span', 'small muted', verified.length ? 'UI已核销 ' + ui.passed + '/' + ui.total : 'UI证据未核销'),
+      node('span', 'small muted', verified.length ? '辅助事实 ' + support.passed + '/' + support.total : '辅助事实未声明'));
+    if (unknown && verified.length) get('coverage').append(node('span', 'small muted', unknown + ' 个用例UI证据未核销'));
     const events = allEvents.flat(), assertions = events.filter(event => event.type === 'assert');
-    get('counts').textContent = '业务动作 ' + events.filter(event => event.type === 'action').length + ' · 断言 ' + assertions.filter(event => status(event) === 'pass').length + '/' + assertions.length + ' 通过 · 截图 ' + events.filter(event => event.type === 'screenshot').length;
+    const executed = assertions.filter(event => event.executed === true && status(event) !== 'not_run');
+    get('counts').textContent = '已执行断言 ' + executed.length + '/' + assertions.length + ' · ' + executed.filter(event => status(event) === 'pass').length + ' 通过 · UI操作 ' + events.filter(isUiAction).length + ' · 辅助执行 ' + events.filter(event => event.type === 'action' && !isUiAction(event)).length + ' · 截图 ' + events.filter(event => event.type === 'screenshot').length;
     const links = Array.isArray(data.links) ? data.links : [], linkRoot = get('report-links');
     linkRoot.replaceChildren();
     let visibleLinks = 0;

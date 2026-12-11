@@ -1,17 +1,22 @@
 import type { IRv2 } from './types.js';
-import type { AcceptanceCoverage, AcceptanceCheckCoverage, ReportEvent } from './report-model.js';
+import type { AcceptanceCoverage, AcceptanceCheckCoverage, ReportCase, ReportEvent, ReportImage, ReportVerification } from './report-model.js';
 import { REDACTED, isSensitiveKey, redactText } from './url-safety.js';
+import { UI_ACTION_KINDS, assertionImages, checkUiEvidence, isUiAction, isUiAssertion, triggerActions } from './report-verification.js';
+
+export type AcceptanceTrigger = { kind: 'ui'; action: string } | { kind: 'api'; method: string; path: string };
 
 export interface AcceptanceDocument {
   schemaVersion: 1;
   scenarios: Array<{
     id: string;
     goal: string;
+    trigger?: AcceptanceTrigger;
     source: { kind: 'user' | 'contract' | 'case' | 'host'; text?: string; ref?: string };
     preconditions: string[];
     actions?: string[];
     checks: Array<{
       id: string;
+      role?: 'ui' | 'support';
       title?: string;
       method?: string;
       expectation: string;
@@ -48,6 +53,13 @@ export function parseAcceptance(input: unknown): { ok: true; data: AcceptanceDoc
     if (!record(scenario) || !idText(scenario.id) || !displayText(scenario.goal)) return invalid(`${at} 的 id 必须无控制符；goal 允许换行但不能为空`);
     if (scenarios.has(scenario.id)) return invalid(`${at} 的场景 ID 重复：${scenario.id}`);
     scenarios.add(scenario.id);
+    if (scenario.trigger !== undefined) {
+      const trigger = scenario.trigger;
+      if (!record(trigger) || (trigger.kind === 'ui' ? typeof trigger.action !== 'string' || !(UI_ACTION_KINDS as readonly string[]).includes(trigger.action)
+        : trigger.kind === 'api' ? typeof trigger.method !== 'string' || !['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'].includes(trigger.method)
+          || !idText(trigger.path) || !trigger.path.startsWith('/') || trigger.path.startsWith('//') || /[\s?#]/.test(trigger.path)
+          : true)) return invalid(`${at}.trigger 必须声明实际 UI action 或 API method/path`);
+    }
     const source = scenario.source;
     if (!record(source) || typeof source.kind !== 'string' || !['user', 'contract', 'case', 'host'].includes(source.kind)) return invalid(`${at}.source.kind 无效`);
     if ((source.text !== undefined && !displayText(source.text)) || (source.ref !== undefined && !displayText(source.ref))
@@ -57,6 +69,7 @@ export function parseAcceptance(input: unknown): { ok: true; data: AcceptanceDoc
     for (const [checkIndex, check] of scenario.checks.entries()) {
       const checkAt = `${at}.checks[${checkIndex}]`;
       if (!record(check) || !idText(check.id) || !displayText(check.expectation)) return invalid(`${checkAt} 的 id 必须无控制符；expectation 允许换行但不能为空`);
+      if (check.role !== undefined && !['ui', 'support'].includes(String(check.role))) return invalid(`${checkAt}.role 必须为 ui 或 support`);
       for (const field of ['title', 'method'] as const) {
         if (check[field] !== undefined && !displayText(check[field])) return invalid(`${checkAt}.${field} 必须为非空且无禁用控制符的字符串`);
       }
@@ -103,30 +116,59 @@ export function matchesAcceptanceRef(
     && (ref.entryIndex === undefined || actual.entryIndex === ref.entryIndex);
 }
 
-export function computeAcceptanceCoverage(document: AcceptanceDocument, events: readonly ReportEvent[]): AcceptanceCoverage {
+export function computeAcceptanceCoverage(document: AcceptanceDocument, events: readonly ReportEvent[], images: readonly ReportImage[] = []): AcceptanceCoverage {
   const scenarios = document.scenarios.map(scenario => {
     const checks: AcceptanceCheckCoverage[] = scenario.checks.map(check => {
       const attempts = events.filter(event => event.type === 'assert' && event.group === scenario.id && event.checkId === check.id
         && (!check.irRef || matchesAcceptanceRef(event, check.irRef)))
         .sort((first, second) => first.sequence - second.sequence);
-      const status = !attempts.length ? 'unbound'
+      const rawStatus = !attempts.length ? 'unbound'
         : attempts.some(event => event.status === 'error') ? 'error'
         : attempts.some(event => event.status === 'fail') ? 'fail'
         : attempts.some(event => event.status === 'not_run' || event.executed !== true) ? 'not_run' : 'pass';
-      return { id: check.id, expectation: check.expectation, status, eventIds: attempts.map(event => event.id) };
+      const proof = check.role === 'ui' ? checkUiEvidence(attempts, scenario.trigger, scenario.id, events, images)
+        : { missing: check.role === 'support' ? [] : ['未声明检查角色 ui/support'], imageIds: [] };
+      const status = rawStatus === 'pass' && proof.missing.length ? 'unverified' : rawStatus;
+      return { id: check.id, expectation: check.expectation, ...(check.role ? { role: check.role } : {}), status, eventIds: attempts.map(event => event.id),
+        ...(proof.imageIds.length ? { imageIds: proof.imageIds } : {}), ...(proof.missing.length ? { missing: proof.missing } : {}) };
     });
     const result = checks.some(check => check.status === 'fail' || check.status === 'error') ? 'FAIL'
-      : !checks.length || checks.some(check => check.status !== 'pass') ? 'UNVERIFIED' : 'PASS';
-    return { id: scenario.id, goal: scenario.goal, checks, result } as const;
+      : !checks.length || checks.some(check => check.status !== 'pass') || checks.some(check => check.role === 'ui') && !scenario.trigger ? 'UNVERIFIED' : 'PASS';
+    const triggers = triggerActions(scenario.trigger, scenario.id, events);
+    return { id: scenario.id, goal: scenario.goal, checks, result, triggerStatus: triggers.length ? 'pass' : 'unverified', triggerActionIds: triggers.map(event => event.id) } as const;
   });
   const checks = scenarios.flatMap(scenario => scenario.checks);
   return {
     scenarios,
     result: scenarios.some(scenario => scenario.result === 'FAIL') ? 'FAIL'
-      : !scenarios.length || scenarios.some(scenario => scenario.result === 'UNVERIFIED') ? 'UNVERIFIED' : 'PASS',
+      : !scenarios.length || scenarios.some(scenario => scenario.result === 'UNVERIFIED') || !checks.some(check => check.role === 'ui') ? 'UNVERIFIED' : 'PASS',
     bound: checks.filter(check => check.eventIds.some(id => events.some(event => event.id === id && event.executed === true))).length,
     total: checks.length,
   };
+}
+
+export function reportVerification(testCase: Pick<ReportCase, 'events' | 'images' | 'acceptance' | 'acceptanceCoverage'>): ReportVerification {
+  const events = testCase.events ?? [], images = testCase.images ?? [];
+  if (testCase.acceptance) {
+    const coverage = testCase.acceptanceCoverage ?? computeAcceptanceCoverage(testCase.acceptance.document, events, images);
+    const checks = coverage.scenarios.flatMap(scenario => scenario.checks), ui = checks.filter(check => check.role === 'ui'), support = checks.filter(check => check.role === 'support');
+    const missing = coverage.scenarios.flatMap(scenario => [
+      ...scenario.checks.flatMap(check => check.status === 'pass' ? [] : (check.missing?.length ? check.missing : [`检查 ${check.id} 未完成`])),
+      ...(scenario.checks.some(check => check.role === 'ui') && !testCase.acceptance!.document.scenarios.find(item => item.id === scenario.id)?.trigger ? [`场景 ${scenario.id} 未声明 UI/API 起点`] : []),
+    ]);
+    if (!ui.length) missing.push('没有已声明的页面验收项，后台事实不能单独证明用户可见结果');
+    return { result: coverage.result === 'UNVERIFIED' ? 'BLOCKED' : coverage.result, scope: 'declared', ui: { total: ui.length, passed: ui.filter(check => check.status === 'pass').length },
+      support: { total: support.length, passed: support.filter(check => check.status === 'pass').length }, missing,
+      triggers: coverage.scenarios.filter(scenario => scenario.checks.some(check => check.role === 'ui')).map(scenario => ({ group: scenario.id, kind: testCase.acceptance!.document.scenarios.find(item => item.id === scenario.id)?.trigger?.kind,
+        status: scenario.triggerStatus ?? 'unverified', actionIds: scenario.triggerActionIds ?? [] })) };
+  }
+  const assertions = events.filter(event => event.type === 'assert'), ui = assertions.filter(isUiAssertion), support = assertions.filter(event => !isUiAssertion(event));
+  const passed = ui.filter(event => event.status === 'pass' && event.executed === true && Object.hasOwn(event, 'actual') && event.actual !== undefined && !event.truncated
+    && event.actualStatus !== 'not_collected' && event.actualStatus !== 'unavailable'
+    && events.some(action => action.id === event.actionId && isUiAction(action)) && assertionImages(event, events, images).length);
+  const missing = ui.length ? ui.filter(event => !passed.includes(event)).map(event => `页面检查 ${event.id} 缺少动作、有效实测或对应截图`) : ['没有正式 UI 验收，现有接口/数据事实不能代表用户可见结果'];
+  return { result: ui.some(event => event.status === 'fail' || event.status === 'error') ? 'FAIL' : missing.length ? 'BLOCKED' : 'PASS', scope: 'observed',
+    ui: { total: ui.length, passed: passed.length }, support: { total: support.length, passed: support.filter(event => event.status === 'pass' && event.executed === true).length }, missing, triggers: [] };
 }
 
 export function projectReportValue(value: unknown): { value: unknown; redacted: boolean } {

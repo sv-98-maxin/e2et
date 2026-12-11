@@ -2,6 +2,7 @@ export const reportClientActions = String.raw`
   let evidenceTab = 'compare';
   function selectEvidence(entry) {
     selectedEvidence = entry;
+    evidenceTab = entryIsApi(entry) ? 'api' : 'compare';
     const event = entry.event; selectedCheck = event && event.id;
     const selectedIndex = caseEntries(entry.scope.caseIndex).findIndex(item => item.scope === entry.scope && item.plan?.id === entry.plan?.id && item.event?.id === entry.event?.id);
     checkRows.forEach((row, index) => { row.classList.toggle('selected', index === selectedIndex); row.querySelector('.check-open').setAttribute('aria-pressed', String(index === selectedIndex)); });
@@ -126,7 +127,7 @@ export const reportClientActions = String.raw`
   get('flow-replay').addEventListener('click', openReplay);
   get('close-replay').addEventListener('click', () => { stopReplay(); showReportView('checks'); });
   get('case-picker').addEventListener('change', event => selectCase(Number(event.target.value)));
-  ['compare', 'raw'].forEach(tab => get('evidence-tab-' + tab).addEventListener('click', () => { evidenceTab = tab; if (selectedEvidence) renderEvidence(selectedEvidence, tab); }));
+  ['compare', 'api', 'raw'].forEach(tab => get('evidence-tab-' + tab).addEventListener('click', () => { evidenceTab = tab; if (selectedEvidence) renderEvidence(selectedEvidence, tab); }));
   get('evidence-image').addEventListener('click', () => { evidenceTab = 'image'; if (selectedEvidence) renderEvidence(selectedEvidence, 'image'); });
   get('dialog-close').addEventListener('click', () => get('dialog').close());
   get('dialog').addEventListener('pointerdown', event => { overlayPointerDown = event.target === get('dialog'); });

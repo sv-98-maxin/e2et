@@ -106,9 +106,24 @@ node -e 'console.log(JSON.parse(require("node:fs").readFileSync(process.argv[1],
 - 断言返回 `data.pass === true`。
 - `session stop` 返回 `data.result === "pass"`，不能是 `fail`、`blocked` 或 `aborted`。
 - `report` 返回 `data.conclusion === "PASS"`，且 `data.json` 指向的文件中，顶层 `result === "PASS"`。
-- plan 中每个 group 都被覆盖且无 FAIL/BLOCKED：动作成功、显式断言全部通过，并在**所有断言与其他证据之后**截取同 group 的完成态图。只有截图或 capture 不算 PASS。
+- plan 中每个 group 都被覆盖且无 FAIL/BLOCKED：动作成功、显式断言全部通过；UI 断言后**立即截取绑定当前 action 的同 group 独立截图**，再做下一动作或后台诊断。组末图不回填此前阶段，自动动作图、capture 不替代正式 UI 断言与独立截图。
+- `cases[].verification` 的 UI 核销与缺口符合本次任务。API/exec 辅助组无需页面截图，但全部辅助检查成功、没有 UI 业务项，仍不能完整 E2E PASS；原 FAIL/BLOCKED 不被后台成功覆盖。
 
 plan 必须是非空 JSON 字符串数组，group 名非空且不重复，不是 steps 对象；名称须与 `--group` 完全一致。报告直接读取会话 trace，**不需要 IR**；打开 `data.html` 返回的真实 HTML 路径。PASS 只证明本次输入的检查范围。
+
+修复验收用 `e2et report -s "$sid" --summary '<测试说明>'` 在正文交代故障、修复机制、测试方干预、版本变化和验收范围。说明留在 `cases[].testNotes`，标注为测试方补充；统计摘要、原结论与证据不变。版本或内部修复动作未采集时明确说明，代码机制描述不当作本次运行的正式实测。
+
+多项验收在启动前用 `--acceptance '<file>'` 冻结清单，`schemaVersion` 仍为 1。场景声明实际起点 trigger，检查声明 `role: "ui"` 或 `"support"`，例如打开页面核对标题：
+
+```json
+{"schemaVersion":1,"scenarios":[{"id":"title","goal":"核对页面标题","trigger":{"kind":"ui","action":"open"},"source":{"kind":"user","text":"页面显示记录列表"},"preconditions":[],"checks":[{"id":"title.text","role":"ui","title":"页面显示记录列表","method":"打开页面后断言标题文本并立即截图。","expectation":"标题包含记录列表"}]}]}
+```
+
+正式断言使用 `--group title --check-id title.text`。旧输入省略 trigger/role 仍可读取，但保留未声明/未验证，不延续旧完整 PASS。CLI 不能推断未写入的 PRD 条件，只报告已声明范围。
+
+有 UI 入口的用户链路必须从实际 UI 动作触发；工具点不动就保留受阻项，不能静默换 API 起点。任务允许外部 API 起点时，声明如 `{"kind":"api","method":"POST","path":"/api/tasks/retry"}`（大写 HTTP 方法、绝对路径，无 query/fragment），真实请求成功后再验证业务页 UI；通过只证明 API → UI，不证明按钮路径。API 触发脚本仅用于 Source 原生报告，既有 IR 不增加 script 回放。
+
+API 项默认看请求响应和字段原值，exec/脚本看来源命令与返回，UI 项看独立截图。准备与诊断可独立为 support 组，不强塞页面图；原值 `0/false/null` 保留，缺失不能当 null。完整声明和命令示例见[报告契约](skills/e2et/references/acceptance.md)。
 
 ## 等人或离页工作时暂停录像
 

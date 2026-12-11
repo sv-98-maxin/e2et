@@ -538,7 +538,7 @@ const COMMAND_TABLE: CommandDef[] = [
     args: [
       { name: '-s', kind: 'string', required: true, description: '会话 id' },
       { name: '--title', kind: 'string', description: '报告标题（默认 “E2E 会话报告 <sid>”）' },
-      { name: '--summary', kind: 'string', description: '一句话结论（LLM 写），CLI 在旁边强制附断言统计' },
+      { name: '--summary', kind: 'string', description: '正文测试说明（测试方补充）：修复方式、人工干预、版本与验收范围；不改变原结论或断言统计' },
       { name: '--findings', kind: 'string', description: '发现列表，分号分隔（发现1;发现2;...）' },
       { name: '--plan', kind: 'string', description: '预期业务 group 名称数组（JSON 文件路径），按验收顺序排列；缺失/无断言 group 补 BLOCKED，重复/空拒绝' },
       { name: '--step-titles', kind: 'string', description: 'group → 业务标题映射（JSON 文件路径）；只改显示 action，不改 group/判定/计划覆盖' },

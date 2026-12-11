@@ -1,7 +1,7 @@
 import type {
   AcceptanceSnapshot, ReportCase, ReportData, ReportEvent, ReportRun,
 } from './report-model.js';
-import { computeAcceptanceCoverage, matchesAcceptanceRef, projectReportValue } from './acceptance.js';
+import { computeAcceptanceCoverage, matchesAcceptanceRef, projectReportValue, reportVerification } from './acceptance.js';
 
 export interface ReplayTestResult {
   id: string;
@@ -86,12 +86,17 @@ export function projectReportFacts(data: ReportData): ReportData {
       projected.acceptanceCoverage.scenarios.forEach((scenario, scenarioIndex) => {
         const originalScenario = original.acceptanceCoverage!.scenarios[scenarioIndex]!;
         scenario.id = originalScenario.id;
+        if (originalScenario.triggerActionIds) scenario.triggerActionIds = [...originalScenario.triggerActionIds];
         scenario.checks.forEach((check, checkIndex) => {
           check.id = originalScenario.checks[checkIndex]!.id;
           check.eventIds = originalScenario.checks[checkIndex]!.eventIds;
+          if (originalScenario.checks[checkIndex]!.imageIds) check.imageIds = [...originalScenario.checks[checkIndex]!.imageIds!];
         });
       });
     }
+    if (original.verification && projected.verification) projected.verification.triggers = projected.verification.triggers.map((trigger, triggerIndex) => ({
+      ...trigger, group: original.verification!.triggers[triggerIndex]!.group, actionIds: [...original.verification!.triggers[triggerIndex]!.actionIds],
+    }));
     return projected;
   });
   return safe;
@@ -137,7 +142,7 @@ function attachmentError(value: unknown, runId: string): string | undefined {
   return undefined;
 }
 
-function bindAcceptance(events: ReportEvent[], acceptance: AcceptanceSnapshot): void {
+export function bindAcceptance(events: ReportEvent[], acceptance: AcceptanceSnapshot): void {
   for (const scenario of acceptance.document.scenarios) {
     for (const check of scenario.checks) {
       const ref = check.irRef;
@@ -197,20 +202,19 @@ export function finalizeReport(input: FinalizeInput): ReportData {
       if (test.startedAt !== undefined) run.startedAt = test.startedAt;
       if (test.endedAt !== undefined) run.endedAt = test.endedAt;
       const eventFailure = reportCase.events?.some(event => event.type !== 'screenshot' && (event.status === 'fail' || event.status === 'error'));
-      const evidenceFailure = reportCase.events?.some(event => event.type === 'screenshot' && event.status === 'error');
       const stepFailure = reportCase.steps.some(step => step.status === 'fail');
       run.status = stricterResult(executionResult, globalFailure || eventFailure || stepFailure ? 'FAIL' : 'PASS',
         attachedRun?.status ?? 'PASS');
       reportCase.run = run;
       reportCase.sessionResult = run.status;
-      reportCase.result = stricterResult(reportCase.result, run.status, attachmentFailed ? 'FAIL' : 'PASS', invalid || evidenceFailure || input.blockedErrors?.length || test.blockedErrors?.length ? 'BLOCKED' : 'PASS');
+      reportCase.result = stricterResult(reportCase.result, run.status, attachmentFailed ? 'FAIL' : 'PASS', invalid || input.blockedErrors?.length || test.blockedErrors?.length ? 'BLOCKED' : 'PASS');
       reportCase.duration = test.durationMs === undefined ? reportCase.duration : `${test.durationMs}ms`;
       delete reportCase.acceptance;
       delete reportCase.acceptanceCoverage;
       if (input.acceptance) {
         reportCase.acceptance = input.acceptance;
         bindAcceptance(reportCase.events ?? [], input.acceptance);
-        reportCase.acceptanceCoverage = computeAcceptanceCoverage(input.acceptance.document, reportCase.events ?? []);
+        reportCase.acceptanceCoverage = computeAcceptanceCoverage(input.acceptance.document, reportCase.events ?? [], reportCase.images ?? []);
         reportCase.result = stricterResult(reportCase.result,
           reportCase.acceptanceCoverage.result === 'FAIL' ? 'FAIL' : reportCase.acceptanceCoverage.result === 'UNVERIFIED' ? 'BLOCKED' : 'PASS');
         reportCase.coverage = {
@@ -221,6 +225,8 @@ export function finalizeReport(input: FinalizeInput): ReportData {
             .filter(group => !input.acceptance!.document.scenarios.some(scenario => scenario.id === group)),
         };
       }
+      reportCase.verification = reportVerification(reportCase);
+      reportCase.result = stricterResult(reportCase.result, reportCase.verification.result);
       const errors = [...(test.errors ?? []), ...(input.errors ?? [])];
       if (globalFailure && !errors.length) errors.push({ code: 'PLAYWRIGHT_FAILED', message: `Playwright 最终状态 ${input.status ?? '未提供'}；退出码 ${input.exitCode ?? '未提供'}` });
       for (const error of errors) addError(reportCase, error, true);

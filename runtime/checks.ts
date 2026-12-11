@@ -4,7 +4,7 @@
  * assert.api / capture.from_api 走 RequestTracker.waitForComplete（响应体完成驱动）。
  */
 import type { Page } from '@playwright/test';
-import type { Check, Assert, Capture } from './types.js';
+import type { Check, Assert, Capture, Frame } from './types.js';
 import type { AssertOp, ExpectEntry } from './types.js';
 import type { ValueContext } from './value.js';
 import type { RequestTracker } from './request-tracker.js';
@@ -14,7 +14,8 @@ import { jsonPath, diagnoseMissingPath, compare, compareQuery, queryParamValues,
 import { REDACTED, isSensitiveKey, redactUrlWithEvidence } from './shared/url-safety.js';
 import { readComputedStyle, readElementProperty } from './shared/dom-inspection.js';
 import { matchConsole, type ConsoleCheck } from './shared/console.js';
-import type { ReportEvent } from './shared/report-model.js';
+import type { ReportEvent, ReportPageContext } from './shared/report-model.js';
+import { UI_ASSERT_KINDS, samePageContext } from './shared/report-verification.js';
 import { AUTH_DATA_NOT_REPLAYABLE, readElementValue, type ElementValue } from './shared/element-value.js';
 
 export interface AssertionResult {
@@ -34,6 +35,7 @@ export interface AssertionResult {
   endedAt?: number;
   group?: string;
   frame?: unknown;
+  context?: ReportPageContext;
   target?: unknown;
   evidence?: unknown;
   valueSource?: unknown;
@@ -95,17 +97,20 @@ export async function executeChecks(
   reqTracker: RequestTracker,
   timeout: number,
   results: AssertionResult[] = [],
+  readContext?: (frames?: Frame[]) => Promise<ReportPageContext | undefined>,
 ): Promise<void> {
   const start = Date.now();
   const list = checks ?? [];
   for (let index = 0; index < list.length; index++) {
     const check = list[index]!;
-    const remaining = Math.max(0, timeout - (Date.now() - start));
     const rows = checkResults(check, index);
     results.push(...rows);
     const observed = rows[0]!;
     beginResult(observed);
+    const readUiContext = 'assert' in check && (UI_ASSERT_KINDS as readonly string[]).includes(observed.kind) ? readContext : undefined;
     try {
+      if (readUiContext) observed.context = await readUiContext(check.frame).catch(() => undefined);
+      const remaining = Math.max(0, timeout - (Date.now() - start));
       if ('assert' in check) {
         const result = await executeAssert(page, check.assert, vctx, reqTracker, remaining, observed, rows, check.frame);
         Object.assign(observed, result);
@@ -121,6 +126,11 @@ export async function executeChecks(
       failed.endedAt = Date.now();
       for (let rest = index + 1; rest < list.length; rest++) results.push(...checkResults(list[rest]!, rest));
       throw error;
+    } finally {
+      if (readUiContext) {
+        const current = await readUiContext(check.frame).catch(() => undefined);
+        if (observed.context) observed.context.stable = samePageContext(observed.context, current);
+      }
     }
   }
 }

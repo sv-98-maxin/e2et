@@ -15,6 +15,8 @@ e2et verify '<返回的 data.ir_path>' --save --auth imported --browser managed 
 
 需要回放逐项核销验收时，按[验收绑定](acceptance.md#可选冻结与逐项核销验收要求)显式传 `--acceptance`。
 
+已声明的 API 触发脚本可生成 Source 原生报告，仍不能保存为既有 IR 的 script 回放；不因 API → UI 验收通过就执行 `verify --save`，也不改 trace/IR 绕过 UNMAPPED_ACTIONS。
+
 ## 已有用例与重编译
 
 `case list` 返回 data.cases/invalid；读候选实际 IR 核覆盖与全部写步骤，名称、同 URL 和旧 PASS 不证明本次需求已覆盖。

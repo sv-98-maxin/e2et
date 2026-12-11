@@ -5,8 +5,11 @@ export type { AcceptanceDocument, AcceptanceSnapshot } from './acceptance.js';
 export interface AcceptanceCheckCoverage {
   id: string;
   expectation: string;
-  status: 'pass' | 'fail' | 'error' | 'not_run' | 'unbound';
+  role?: 'ui' | 'support';
+  status: 'pass' | 'fail' | 'error' | 'not_run' | 'unbound' | 'unverified';
   eventIds: string[];
+  imageIds?: string[];
+  missing?: string[];
 }
 
 export interface AcceptanceScenarioCoverage {
@@ -14,6 +17,8 @@ export interface AcceptanceScenarioCoverage {
   goal: string;
   checks: AcceptanceCheckCoverage[];
   result: 'PASS' | 'FAIL' | 'UNVERIFIED';
+  triggerStatus?: 'pass' | 'unverified';
+  triggerActionIds?: string[];
 }
 
 export interface AcceptanceCoverage {
@@ -21,6 +26,15 @@ export interface AcceptanceCoverage {
   result: 'PASS' | 'FAIL' | 'UNVERIFIED';
   bound: number;
   total: number;
+}
+
+export interface ReportVerification {
+  result: 'PASS' | 'FAIL' | 'BLOCKED';
+  scope: 'declared' | 'observed';
+  ui: { total: number; passed: number };
+  support: { total: number; passed: number };
+  missing: string[];
+  triggers: Array<{ group: string; kind?: 'ui' | 'api'; status: 'pass' | 'unverified'; actionIds: string[] }>;
 }
 
 export interface ReportStepApi {
@@ -109,11 +123,21 @@ export interface ReportEvent {
   actual?: unknown;
   evidence?: unknown;
   frame?: unknown;
+  context?: ReportPageContext;
+  contexts?: ReportPageContext[];
   actualStatus?: 'present' | 'missing' | 'unavailable' | 'not_collected';
   error?: { code?: string; message: string };
   imageId?: string;
   redacted?: boolean;
   truncated?: boolean;
+}
+
+export interface ReportPageContext {
+  target_id: string;
+  frame_id: string;
+  loader_id: string;
+  nav?: string;
+  stable?: boolean;
 }
 
 export interface ReportImage {
@@ -203,6 +227,7 @@ export interface ReportCase {
   steps: ReportStep[];
   duration?: string;
   summary?: string;
+  testNotes?: string;
   appendix?: ReportStep[];
   uiChecks?: ReportUiChecks;
   fixes?: ReportFix[];
@@ -227,6 +252,7 @@ export interface ReportCase {
   recording?: Record<string, unknown>;
   acceptance?: AcceptanceSnapshot;
   acceptanceCoverage?: AcceptanceCoverage;
+  verification?: ReportVerification;
 }
 
 export interface ReportCoverage {

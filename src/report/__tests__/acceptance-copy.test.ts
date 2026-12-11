@@ -197,7 +197,8 @@ describe('说明传播与执行事实边界', () => {
     appendTraceEvent(sid, { t: 'assert', id: 'as1', ts: 2, after: 'a1', group: scenario.id, check_id: check.id,
       kind: 'data', expect: { equals: 0 }, actual: false, pass: false, executed: true, evidence: [] });
     writeSessionEnd(sid, 'fail', { asserts: { total: 1, pass: 0 } });
-    const result = generateSessionReport(process.env, sid);
+    const summary = '测试方先换修复代码再复验，提交号未采集；token=summary-secret';
+    const result = generateSessionReport(process.env, sid, { summary });
     expect(result.ok).toBe(true); if (!result.ok) throw new Error(result.error.message);
     const sourceBytes = fs.readFileSync(result.data.json), source: ReportData = JSON.parse(sourceBytes.toString('utf8'));
     const output = mergeReports([sid], process.env, linkedPath), merged: ReportData = JSON.parse(fs.readFileSync(output.json, 'utf8'));
@@ -205,6 +206,9 @@ describe('说明传播与执行事实边界', () => {
     expect(source.cases[0].acceptance!.document.scenarios[0].checks[0].id).toBe(check.id);
     expect(merged.cases[0].acceptance).toEqual(source.cases[0].acceptance);
     expect(merged.cases[0].events).toEqual(source.cases[0].events);
+    expect(source.cases[0].testNotes).toBe(projectReportValue(summary).value);
+    expect(merged.cases[0].testNotes).toBe(source.cases[0].testNotes);
+    expect(embedded(fs.readFileSync(result.data.html, 'utf8')).cases[0].testNotes).toBe(source.cases[0].testNotes);
     expect(source.result).toBe('FAIL'); expect(merged.result).toBe('FAIL');
     expect(fs.readFileSync(result.data.json)).toEqual(sourceBytes);
     const propagated = (data: ReportData) => Object.fromEntries(fields.map(field => [field,

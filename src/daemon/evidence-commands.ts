@@ -35,6 +35,8 @@ import { isJsonScalar, readJsonResult, readJsonScalar } from './json-result.js';
 import { sampleStable } from './stable-sampler.js';
 import { validateStableTimes } from '../stable-time.js';
 import { DEFAULT_REQUEST_TIMEOUT_MS } from '../wait-timeout.js';
+import { UI_ASSERT_KINDS, samePageContext } from '../shared/report-verification.js';
+import type { ReportPageContext } from '../shared/report-model.js';
 
 export interface EvidenceDeps {
   sessionId: string;
@@ -46,7 +48,7 @@ export interface EvidenceDeps {
   trace: (ev: Record<string, unknown>) => void;
 }
 
-type AssertionAttempt = { id: string; ts: number; executed: boolean; expect: unknown };
+type AssertionAttempt = { id: string; ts: number; executed: boolean; expect: unknown; context?: ReportPageContext };
 
 export class EvidenceCommands {
   private assertsTotal = 0;
@@ -116,6 +118,8 @@ export class EvidenceCommands {
     if (!after) return this.fail(req, 'BAD_REQUEST', 'assert 必须跟在操作命令之后', '先执行 page click/fill 等操作');
     const assertFrameRaw = req.params?.frame !== undefined ? String(req.params.frame) : undefined;
     let assertCdp: CdpSession = cdp;
+    let identityCdp: CdpSession = cdp;
+    let assertFrameId: string | undefined;
     let assertFrameDesc: FrameDesc[] | undefined;
     const attempt: AssertionAttempt = { id: `assert_${randomUUID()}`, ts: Date.now(), executed: false, expect: req.params ?? {} };
     if (assertFrameRaw) {
@@ -129,8 +133,15 @@ export class EvidenceCommands {
       if (assertFrameRaw && !assertFrameDesc) {
         const ctx = await this.deps.observers()!.resolveActiveFrameContext(assertFrameRaw);
         assertCdp = ctx.view;
+        identityCdp = ctx.channel.session;
+        assertFrameId = ctx.frameId;
         assertFrameDesc = [ctx.desc];
         deps.cdp = assertCdp;
+      }
+      if ((UI_ASSERT_KINDS as readonly string[]).includes(ASSERT_KIND_BY_METHOD[req.method] ?? req.method.slice('assert.'.length))) {
+        const targetId = this.activeRefTarget(), nav = nt.currentNav();
+        const identity = await readPageIdentity(identityCdp, assertFrameId).catch(() => undefined);
+        if (identity) attempt.context = { ...identity, target_id: targetId, nav };
       }
     };
     const deps: AssertDeps = {
@@ -335,6 +346,11 @@ export class EvidenceCommands {
           return this.fail(req, 'UNKNOWN_METHOD', '未知 assert: ' + req.method);
       }
       requestContext.getStore()?.signal.throwIfAborted();
+      if (attempt.context) {
+        const identity = await readPageIdentity(identityCdp, assertFrameId).catch(() => undefined);
+        const current = identity ? { ...identity, target_id: this.activeRefTarget(), nav: nt.currentNav() } : undefined;
+        attempt.context.stable = samePageContext(attempt.context, current);
+      }
     } catch (e) {
       return this.assertFailure(req, e, after, attempt);
     }
@@ -370,6 +386,7 @@ export class EvidenceCommands {
     if (event.pass === true) this.assertsPass++;
     appendTraceEvent(this.deps.sessionId, {
       ...event, id: attempt.id, ts: attempt.ts, ts_end: Date.now(), executed: attempt.executed,
+      ...(attempt.context ? { context: attempt.context } : {}),
       status: event.status ?? (event.pass === true ? 'pass' : 'fail'),
       ...(req.params?.check_id !== undefined ? { check_id: req.params.check_id } : {}),
       ...(req.params?.group !== undefined ? { group: req.params.group } : {}),

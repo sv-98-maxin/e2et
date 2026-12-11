@@ -7,7 +7,8 @@ import { sessionsDir, traceDir, e2etRoot } from '../daemon/session-meta.js';
 import { ensurePrivateDir } from '../daemon/trace.js';
 import { renderReportHtml } from '../shared/report-render.js';
 import type { ReportCase, ReportCoverage, ReportData, ReportStep } from '../shared/report-model.js';
-import { projectReportValue } from '../shared/acceptance.js';
+import { projectReportValue, reportVerification } from '../shared/acceptance.js';
+import { UI_ASSERT_KINDS } from '../shared/report-verification.js';
 import { buildReportApis } from './apis.js';
 import { AcceptanceInputError, readAcceptanceSnapshot } from './acceptance.js';
 import { SourceFactsError, buildSourceFacts, projectSourceRecord, type SourceFacts } from './source-facts.js';
@@ -106,6 +107,7 @@ export function mergeReports(sids: string[], env: NodeJS.ProcessEnv, linkedPath:
     requireInput(record(report) && report.report_schema_version === 2, `merge 只接受 report_schema_version=2 的 Source 报告: ${sid}`, 'REPORT_SCHEMA');
     requireInput(validReport(report), `原生报告结构无效: ${sid}`);
     requireInput(report.cases.length === 1 && report.cases[0].run?.id === sid, `Source case/run 来源不符: ${sid}`);
+    requireInput(report.cases[0].verification, `来源报告缺少当前 UI/API 起点和证据核销口径；保留原报告，使用新会话按新契约取证: ${sid}`, 'REPORT_SCHEMA');
     requireInput(report.sessionId === sid && report.session_id === sid, `报告来源会话不符: ${sid}`);
     requireInput(new Set(report.cases.map(c => c.id)).size === report.cases.length, `原 case id 重复: ${sid}`);
     const trace = readFile(path.join(dir, 'trace.jsonl')).toString('utf8');
@@ -172,6 +174,8 @@ export function mergeReports(sids: string[], env: NodeJS.ProcessEnv, linkedPath:
     checkSame(sourceCase.run, sourceFacts.run, 'Source run/启动版本/身份');
     checkSame(sourceCase.acceptance, sourceFacts.acceptance, '启动时冻结的 acceptance');
     checkSame(sourceCase.acceptanceCoverage, sourceFacts.acceptanceCoverage, 'acceptanceCoverage 全部尝试');
+    const verification = reportVerification({ events: sourceFacts.events, images: sourceFacts.images, acceptance: sourceFacts.acceptance, acceptanceCoverage: sourceFacts.acceptanceCoverage });
+    checkSame(sourceCase.verification, verification, '用户链路证据核销');
     requireInput(new Set(sourceCase.events!.map(event => event.id)).size === sourceCase.events!.length, `Source event id 重复: ${sid}`);
     checkSame(report.assert_details, business.flatMap(b => b.evidence.filter(e => e.t === 'assert')).map(projectSourceRecord), 'assert_details');
     checkSame(report.diagnostic_assertions, appendix.flatMap(b => b.evidence.filter(e => e.t === 'assert')).map(projectSourceRecord), 'diagnostic_assertions');
@@ -222,9 +226,11 @@ export function mergeReports(sids: string[], env: NodeJS.ProcessEnv, linkedPath:
       const lastValidation = Math.max(-1, ...b.evidence.filter(e => e.t !== 'screenshot').map(e => events.indexOf(e)));
       const lastAction = Math.max(-1, ...b.owned.map(e => events.indexOf(e)));
       const completion = b.evidence.filter(e => e.t === 'screenshot' && events.indexOf(e) > Math.max(lastValidation, lastAction)).at(-1);
-      const image = completion ?? b.related.filter(a => a.screenshot_path || a.screenshot_error).at(-1);
-      checkSame(step.screenshotPath, completion ? String(completion.path) : undefined, 'screenshotPath');
-      checkSame(step.screenshotAfter, completion ? String(completion.after) : undefined, 'screenshotAfter');
+      const hasUi = assertions.some(assertion => (UI_ASSERT_KINDS as readonly string[]).includes(String(assertion.kind)));
+      const displayShot = sourceFacts.acceptance ? b.evidence.filter(e => e.t === 'screenshot').at(-1) : completion;
+      const image = displayShot ?? b.related.filter(a => a.screenshot_path || a.screenshot_error).at(-1);
+      checkSame(step.screenshotPath, displayShot ? String(displayShot.path) : undefined, 'screenshotPath');
+      checkSame(step.screenshotAfter, displayShot ? String(displayShot.after) : undefined, 'screenshotAfter');
       let screenshot: string | undefined;
       const imagePath = image?.path ?? image?.screenshot_path;
       if (image && !image.error && !image.screenshot_error && typeof imagePath === 'string') {
@@ -237,10 +243,14 @@ export function mergeReports(sids: string[], env: NodeJS.ProcessEnv, linkedPath:
         }
       }
       checkSame(step.screenshot, screenshot, '截图字节');
-      const ids = [...new Set([...b.evidence.flatMap(e => {
+      const trigger = sourceFacts.acceptance?.document.scenarios.find(scenario => scenario.id === b.group)?.trigger;
+      const triggerIds = trigger?.kind === 'api' ? requests.filter(request => request.method === trigger.method && request.path === trigger.path
+        && b.owned.some(action => action.id === request.triggered_by)).map(request => String(request.id)) : [];
+      const requiredIds = [...new Set([...b.evidence.flatMap(e => {
         if (e.t === 'capture') return record(e.result) && record(e.result.from) && typeof e.result.from.req_id === 'string' ? [e.result.from.req_id] : [];
         return Array.isArray(e.evidence) ? e.evidence.flatMap(x => record(x) && typeof x.req_id === 'string' ? [x.req_id] : []) : [];
       }), ...b.owned.flatMap(a => Array.isArray(a.explicit_wait_api) ? a.explicit_wait_api.flatMap(w => record(w) && typeof w.req_id === 'string' ? [w.req_id] : []) : [])])];
+      const ids = [...new Set([...requiredIds, ...triggerIds])];
       const apis = buildReportApis(requests, ids, readBody);
       // 比较 JSON 落盘形态，省略 undefined 并保留实际证据值。
       checkSame(step.apis ?? [], JSON.parse(JSON.stringify(apis)), '显式请求原始证据');
@@ -249,9 +259,9 @@ export function mergeReports(sids: string[], env: NodeJS.ProcessEnv, linkedPath:
       const failed = b.owned.some(a => record(a.result) && a.result.ok === false) || assertions.some(a => a.pass !== true && a.status !== 'not_run')
         || captures.some(capture => record(capture.result) && capture.result.ok === false)
         || b.evidence.some(e => e.t === 'hover_cleanup_error');
-      const blocked = !assertions.length || assertions.some(assertion => assertion.status === 'not_run') || !screenshot || report.coverage?.plan !== null && !completion
+      const blocked = !assertions.length || assertions.some(assertion => assertion.status === 'not_run') || hasUi && !screenshot || hasUi && report.coverage?.plan !== null && !sourceFacts.acceptance && !completion
         || b.owned.some(a => Array.isArray(a.settled_by) && a.settled_by.some(s => record(s) && s.kind === 'timeout'))
-        || ids.some(id => !apis.some(a => a.reqId === id && a.respBody));
+        || requiredIds.some(id => !apis.some(a => a.reqId === id && a.respBody));
       const result = tighten(terminal(step.status), failed ? 'FAIL' : blocked ? 'BLOCKED' : 'PASS');
       return { ...step, sourceStatus: step.status, status: result.toLowerCase() as ReportStep['status'] };
     });
@@ -259,8 +269,7 @@ export function mergeReports(sids: string[], env: NodeJS.ProcessEnv, linkedPath:
       const steps = checkSteps(c.steps, business, true);
       const diagnosticSteps = checkSteps(c.appendix ?? [], appendix, false);
       const acceptanceResult = sourceFacts.acceptanceCoverage?.result === 'FAIL' ? 'FAIL' : sourceFacts.acceptanceCoverage?.result === 'UNVERIFIED' ? 'BLOCKED' : 'PASS';
-      const imageResult = sourceFacts.events.some(event => event.type === 'screenshot' && event.status === 'error') ? 'BLOCKED' : 'PASS';
-      const result = tighten(c.result, report.result, report.conclusion as Result, sessionResult, sourceFacts.run.status, acceptanceResult, imageResult, ...steps.map(s => terminal(s.status)));
+      const result = tighten(c.result, report.result, report.conclusion as Result, sessionResult, sourceFacts.run.status, acceptanceResult, verification.result, ...steps.map(s => terminal(s.status)));
       return { ...c, id: `${sid}:${c.id}`, name: `[${sid}] ${c.name}`, steps, result,
         ...(c.appendix ? { appendix: diagnosticSteps } : {}), summary: c.summary ?? report.summary,
         url: report.url, env: report.env, toolVersion: report.toolVersion, sessionId: sid,

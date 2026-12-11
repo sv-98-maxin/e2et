@@ -19,6 +19,8 @@ import { RequestTracker } from './request-tracker.js';
 import type { RequestRecord } from './request-tracker.js';
 import { buildReport, createReplayRun, collectApiRefs, toReportApi, type StepOutcome } from './report.js';
 import type { AcceptanceSnapshot, ReportData, ReportEvent, ReportImage, ReportRun } from './shared/report-model.js';
+import { samePageContext } from './shared/report-verification.js';
+import { resolveFrameObject } from './locator.js';
 import type { InputCommit } from './shared/types.js';
 import { PLAYWRIGHT_VERSION } from './shared/versions.js';
 import { e2etSelectionPoolEngine, E2ET_SELECTION_POOL_ENGINE_NAME } from './shared/selection.js';
@@ -134,9 +136,16 @@ export async function runTest(ir: IRv2, opts: RunnerOptions): Promise<void> {
       const records = collectApiRefs(step)
         .map((ref) => reqTracker.query(ref.path, ref.nav, ref.call_index))
         .filter((record): record is RequestRecord => record !== undefined);
+      reqTracker.requestsForAction(`${run.id}:${step.id}`).forEach((request, index) => record({
+        id: `${run.id}:${step.id}:request:${index}`, type: 'observation', kind: 'request', status: 'pass', actionId: request.actionId,
+        group: step.report_ref?.group, startedAt: request.started, endedAt: request.finished,
+        actual: { id: request.id, method: request.method, path: request.path, status: request.status, nav: request.nav, call_index: request.call_index,
+          started: request.started, finished: request.finished, failed: request.failed, triggered_by: request.actionId },
+      }));
       let screenshot: string | undefined;
       let screenshotNotice: string | undefined;
       const screenshotStartedAt = Date.now();
+      const screenshotContexts = await reqTracker.pageContexts(page);
       if (page.isClosed()) {
         screenshotNotice = '截图缺失：页面已关闭';
       } else {
@@ -150,12 +159,15 @@ export async function runTest(ir: IRv2, opts: RunnerOptions): Promise<void> {
         }
       }
       const screenshotEndedAt = Date.now();
+      const screenshotCurrent = await reqTracker.pageContexts(page);
+      const contexts = screenshotContexts.map(context => ({ ...context, stable: samePageContext(context, screenshotCurrent.find(frame => frame.frame_id === context.frame_id)) }));
       if (screenshot) {
         const imageId = `${run.id}:${step.id}:image`;
         const event = record({
           id: `${run.id}:${step.id}:screenshot`, type: 'screenshot', kind: 'screenshot', status: 'pass',
           actionId: `${run.id}:${step.id}`, group: step.report_ref?.group, imageId,
           executed: true, startedAt: screenshotStartedAt, endedAt: screenshotEndedAt,
+          contexts, ...(contexts[0] ? { context: contexts[0] } : {}),
         });
         images.push({
           id: imageId, eventId: event.id, actionId: event.actionId, sequence: event.sequence, src: screenshot,
@@ -295,6 +307,7 @@ async function executeStep(
     group: step.report_ref?.group, actionId, intent: step.intent, args: step.args, frame: step.frame,
     valueSource: step.value, actualStatus: 'not_collected', startedAt: Date.now(),
   });
+  reqTracker.beginAction(actionId);
   try {
     try {
       reqTracker.beginConsoleAction(step.id);
@@ -399,7 +412,11 @@ async function executeStep(
 
     // checks
     if (step.checks?.length) {
-      await executeChecks(currentPage, step.checks, vctx, reqTracker, Math.max(0, deadline - Date.now()), assertionResults);
+      await executeChecks(currentPage, step.checks, vctx, reqTracker, Math.max(0, deadline - Date.now()), assertionResults, async frames => {
+        const frame = frames?.length ? await resolveFrameObject(currentPage, frames, Math.max(0, deadline - Date.now())) : undefined;
+        const frameId = frame ? await reqTracker.resolveConsoleFrameId(currentPage, frame) : undefined;
+        return reqTracker.pageContext(currentPage, frameId);
+      });
     }
 
     return { page: result.page };
@@ -407,6 +424,7 @@ async function executeStep(
     stepFailed = true;
     throw error;
   } finally {
+    reqTracker.finishAction(actionId);
     if (step.wait?.length && !waitRecorded) record({
       id: `${actionId}:wait`, type: 'observation', kind: 'wait', status: 'not_run', executed: false,
       actionId, group: step.report_ref?.group, args: step.wait, frame: step.frame, actualStatus: 'not_collected',
@@ -425,6 +443,7 @@ async function executeStep(
         expect: result.expect, resolvedExpected: result.resolvedExpected, actual: result.actual,
         actualStatus: result.actualStatus, target: result.target, frame: result.frame, error: result.error,
         evidence: { ...(result.evidence as object ?? {}), irRef: { irSha256, stepId: step.id, checkIndex: result.checkIndex, entryIndex: result.entryIndex } },
+        ...(result.context ? { context: result.context } : {}),
       });
     }
     const cleanupErrors: unknown[] = [];

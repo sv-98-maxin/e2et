@@ -11,8 +11,12 @@ import { NetworkNavigationTracker, type NetworkNavigationState } from './shared/
 import { redactHeaders, redactedHeaderKeys } from './shared/headers.js';
 import { ConsoleObserver, type ConsoleObserverChannel } from './shared/console-observer.js';
 import type { ConsoleEntry, ConsoleSnapshot } from './shared/console.js';
+import type { ReportPageContext } from './shared/report-model.js';
+import { collectPageContexts } from './shared/report-verification.js';
 
 export interface RequestRecord {
+  id?: string;
+  actionId?: string;
   url: string;
   method: string;
   path: string;
@@ -20,6 +24,7 @@ export interface RequestRecord {
   call_index: number;
   status?: number;
   started?: number;
+  finished?: number;
   responseHeaders?: Record<string, string>;
   responseHeadersRedacted?: string[];
   body?: string;
@@ -178,6 +183,7 @@ function createNativeSocket(endpoint: string): NativeWebSocket {
 
 export class RequestTracker {
   private history: RequestRecord[] = [];
+  private actionId?: string;
   private callIndexes = new Map<string, number>();
   /** 完成通知订阅者：body 提交 / loadingFailed 两个生产者触发。 */
   private completionListeners = new Set<CompletionListener>();
@@ -207,6 +213,28 @@ export class RequestTracker {
 
   private diagnostic(event: string, fields: Record<string, unknown> = {}): void {
     console.error(JSON.stringify({ ts: new Date().toISOString(), event, ...fields }));
+  }
+
+  beginAction(id: string): void { this.actionId = id; }
+  finishAction(id: string): void { if (this.actionId === id) this.actionId = undefined; }
+  requestsForAction(id: string): RequestRecord[] { return this.history.filter(request => request.actionId === id); }
+
+  async pageContexts(page: Page): Promise<ReportPageContext[]> {
+    const registration = this.registrations.get(page);
+    if (!registration || registration.disposed || registration.sessionClosed) return [];
+    const generation = registration.gen;
+    try {
+      const tree = await registration.cdp.send('Page.getFrameTree');
+      const frame = tree?.frameTree?.frame;
+      if (registration.disposed || registration.sessionClosed || generation !== registration.gen || registration !== this.registrations.get(page)
+        || typeof frame?.id !== 'string' || typeof frame?.loaderId !== 'string' || !registration.targetId) return [];
+      return collectPageContexts(tree, registration.targetId, registration.state.currentNavId);
+    } catch { return []; }
+  }
+
+  async pageContext(page: Page, frameId?: string): Promise<ReportPageContext | undefined> {
+    const contexts = await this.pageContexts(page);
+    return frameId === undefined ? contexts[0] : contexts.find(context => context.frame_id === frameId);
   }
 
   private bodyDiagnostic(hop: Pick<RequestHop, 'record'>, kind: 'responseBody' | 'requestBody', value: string): void {
@@ -1273,6 +1301,8 @@ export class RequestTracker {
     this.callIndexes.set(indexKey, callIndex);
 
     const record: RequestRecord = {
+      id: `${transport.transportTargetId}:${requestId}:${nav}:${callIndex}`,
+      ...(this.actionId ? { actionId: this.actionId } : {}),
       url,
       method: String(request.method ?? 'GET'),
       path,
@@ -1345,6 +1375,7 @@ export class RequestTracker {
     if (!resolved) return;
     const hop = resolved.hop;
     reg.inflight.delete(resolved.key);
+    hop.record.finished = Date.now();
     if (hop.mainDocument) this.nav.finishPending(reg.state);
     // 立即发起 getResponseBody；与 postData 都 settle 后一次性提交，不拿 headers/status 当完成
     const bodyPromise = transport.cdp.send('Network.getResponseBody', { requestId: hop.requestId })

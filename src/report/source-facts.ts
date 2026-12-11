@@ -110,12 +110,13 @@ export function buildSourceFacts(sessionId: string, trace: string, readImage: (f
     const event = safe({ id, sequence: line * 2, type,
       kind: raw.t === 'debug' && typeof raw.op === 'string' ? `debug:${raw.op}` : String(raw.kind ?? raw.check ?? raw.t), status,
       ...(typeof raw.group === 'string' && raw.group ? { group: raw.group } : {}),
-      ...(raw.t === 'action' ? { actionId: id } : typeof raw.after === 'string' && raw.after ? { actionId: raw.after } : {}),
+      ...(raw.t === 'action' ? { actionId: id } : typeof raw.after === 'string' && raw.after ? { actionId: raw.after }
+        : raw.t === 'request' && typeof raw.triggered_by === 'string' ? { actionId: raw.triggered_by } : {}),
       ...(typeof raw.check_id === 'string' && raw.check_id ? { checkId: raw.check_id } : {}),
       ...(typeof raw.intent === 'string' ? { intent: raw.intent }
         : debugData && typeof debugData.intent === 'string' ? { intent: debugData.intent } : {}),
       ...(time(raw.ts) !== undefined ? { startedAt: time(raw.ts) } : {}),
-      ...(time(raw.ts_end) !== undefined ? { endedAt: time(raw.ts_end) } : {}),
+      ...(time(raw.ts_end) !== undefined ? { endedAt: time(raw.ts_end) } : raw.t === 'request' && time(raw.finished) !== undefined ? { endedAt: time(raw.finished) } : {}),
       ...(typeof raw.executed === 'boolean' ? { executed: raw.executed } : raw.t === 'assert' && typeof raw.pass === 'boolean' || result?.ok === true ? { executed: true } : {}),
       ...(target !== undefined || raw.within !== undefined ? { target: { ...(target !== undefined ? { target } : {}), ...(raw.within !== undefined ? { within: raw.within } : {}) } } : {}),
       ...(raw.args !== undefined ? { args: raw.args } : {}),
@@ -133,6 +134,8 @@ export function buildSourceFacts(sessionId: string, trace: string, readImage: (f
         : error ? 'unavailable' : raw.t === 'action' || type === 'observation' || actual !== undefined ? 'present' : 'not_collected',
       ...(raw.evidence !== undefined ? { evidence: raw.evidence } : {}),
       ...(raw.frame !== undefined ? { frame: raw.frame } : {}),
+      ...(record(raw.context) ? { context: raw.context as unknown as ReportEvent['context'] } : {}),
+      ...(Array.isArray(raw.contexts) ? { contexts: raw.contexts as ReportEvent['contexts'] } : {}),
       ...(error ? { error } : {}),
       ...(record(raw.execute_result) && raw.execute_result._truncated === true || raw.truncated === true ? { truncated: true } : {}),
     });
@@ -167,15 +170,17 @@ export function buildSourceFacts(sessionId: string, trace: string, readImage: (f
   const shownAcceptance: AcceptanceSnapshot | undefined = acceptance ? {
     ...acceptance, document: { schemaVersion: 1, scenarios: acceptance.document.scenarios.map(scenario => ({
       id: scenario.id, goal: String(projectReportValue(scenario.goal).value), source: projectReportValue(scenario.source).value as typeof scenario.source,
+      ...(scenario.trigger ? { trigger: scenario.trigger } : {}),
       preconditions: projectReportValue(scenario.preconditions).value as string[],
       ...(scenario.actions ? { actions: projectReportValue(scenario.actions).value as string[] } : {}),
       checks: scenario.checks.map(check => ({ id: check.id,
+        ...(check.role ? { role: check.role } : {}),
         ...(check.title !== undefined ? { title: String(projectReportValue(check.title).value) } : {}),
         ...(check.method !== undefined ? { method: String(projectReportValue(check.method).value) } : {}),
         expectation: String(projectReportValue(check.expectation).value), ...(check.irRef ? { irRef: check.irRef } : {}) })),
     })) },
   } : undefined;
   return { traceEvents: rows.map(row => row.event), traceEventIds, events, images, run,
-    ...(shownAcceptance ? { acceptance: shownAcceptance, acceptanceCoverage: computeAcceptanceCoverage(shownAcceptance.document, events) } : {}),
+    ...(shownAcceptance ? { acceptance: shownAcceptance, acceptanceCoverage: computeAcceptanceCoverage(shownAcceptance.document, events, images) } : {}),
   };
 }

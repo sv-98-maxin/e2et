@@ -63,10 +63,12 @@ e2et report -s "$sid"
 
 - 经过 SSO 后已回到业务页，继续测试；仍停在登录页时，按[身份恢复](references/setup-auth.md#登录重定向)处理。一次跳转不判业务 `BLOCKED`。
 - 涉及输入时先核[控件是否支持](references/operations.md#输入与控件)。只跳过受阻动作及依赖它的检查，能独立验证的继续跑。
-- 同一检查的动作、断言、截图用同一 group，截图放在断言之后。普通检查直接 assert；多项业务验收用 [acceptance](references/acceptance.md#可选冻结与逐项核销验收要求)，执行前给每项写短 `title`、具体 `method` 和完整 `expectation`，让报告说明验证什么、怎么验。实际结果由绑定断言生成，不预填成功文案。
-- **验收对象的页面必须是截图的画面主体，并有该页面上的正式 UI 断言。** 全程停在列表页或其他无关页用 fetch 打接口，只能交付接口验证，不能声称页面端到端通过。data/API 的 PASS 不替代文本、字段、可见性等页面结果。
+- UI 检查的动作、正式断言、独立截图用同一 group；断言后立即截图，绑定当前 action，再做下一动作或后台诊断。组末图不能回填此前阶段。普通检查直接 assert；多项业务验收用 [acceptance](references/acceptance.md#可选冻结与逐项核销验收要求)，执行前声明 scenario.trigger、check.role，并写短 `title`、具体 `method` 和完整 `expectation`。实际结果由绑定断言生成，不预填成功文案。
+- **有 UI 入口的用户链路必须实际从该 UI 动作触发。** 工具点不动时保留 FAIL/BLOCKED 与未执行项；接口可用不能成为静默改成 API 场景的理由。任务本身允许外部 API 起点时，声明真实 method/path，再打开对应业务页做正式 UI 断言与独立截图；只证明“API → UI”，不声称按钮路径验过。验收页面必须是截图主体，data/API 的 PASS 不替代页面结果。
+- API/exec 准备与诊断用 `role: "support"`，可独立 group，无需强塞页面图；API 看请求响应及字段原值，exec/脚本看来源命令与返回，UI 看独立截图。辅助检查全成功但没有 UI 业务项，仍不能完整 E2E PASS。未声明的 PRD 条件由 Agent 保留缺口，CLI 只报告已声明范围。
 - **不要用 sleep 抢页面时机。** 触发动作直接挂 `--wait-text` 与 `--wait-timeout-ms`；请求结束、DOM 安静不等于目标状态已出现。瞬时状态先等正确文案出现，再立即断言与截图；不得先做其他探查再回来找瞬时文案。
 - 报告标题和用例标题写用户能判断的业务结果；session ID、selector、断言实现和视口尺寸放证据或元数据。只有视口本身是验收目标时才在标题里写尺寸。
+- 修复验收报告用 `report --summary '<测试说明>'` 在正文交代故障、修复方式、测试方干预、修复前后版本和 PASS 的范围；关联实际动作 ID 与代码或日志来源。代码机制写明是代码说明，只有正式证据才称实测；未采集的 commit/内部修复动作明确写缺口，不把工具版本当业务代码版本，也不把测试方换码重启说成原版本自动恢复。说明不改变原 FAIL/BLOCKED、断言或截图。
 - 仅收尾时不补跑页面动作。交付报告的真实 `data.html`、结论和未验证项；用户要保存才 build 并执行一次 `verify --save`。
 
 瞬时恢复面板示例（文案和 URL 取本次任务实际预期）：
@@ -101,7 +103,7 @@ e2et session pause-recording -s "$sid" --reason off_page_work
 
 ## 原字段、跨刷新与时间窗口
 
-- 断言绑定原始字段，如 branch、commit、status；每个独立预期都绑定正式断言。同一 check 写了三个条件，只验两个不算验齐。原始 ready/retryable 等布尔字段可以断言；不要用 `!!`、`===true`、`every` 等派生布尔抹掉缺失或替代多个原字段，派生结论只用于 summary。
+- 断言绑定原始字段，如 branch、commit、status；每个独立预期都绑定正式断言。同一 check 写了三个条件，只验两个不算验齐。原值 `0/false/null` 必须保留，缺失不当作 null。原始 ready/retryable 等布尔字段可以断言；不要用 `!!`、`===true`、`every` 等派生布尔抹掉缺失或替代多个原字段，派生结论只用于 summary。
 - `window.*` 刷新/导航就丢。跨刷新优先 `page execute --save-as <name>` 保存脱敏后的 JSON 会话快照，再 `assert data --value-ref <name> [--path a.b] --equals <标量>`。也可用目标站点 localStorage，但注明它是测试中间值、可能跨会话残留。快照只证明读取时的值，不是刷新后的新状态。
 - execute 返回对象/数组或 JSON 标量；不要先 `JSON.stringify`，否则保存的是字符串，不能取对象路径。引用来源被脱敏或截断时保留错误，不拿掩码冒充有效原字段。变量在会话结束后失效。
 - 持续 N 秒每 M 秒都满足，用 `assert stable` 重读实时来源，不手写 sleep/for 循环，不对静态快照重复判值。每次采样由正式断言保留时间戳和原值；任一次不满足立即 FAIL。细节见[交互手册](references/operations.md#跨刷新快照与不变量采样)。

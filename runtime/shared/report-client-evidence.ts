@@ -28,6 +28,33 @@ export const reportClientEvidence = String.raw`
   function imageAttribution(event, image) {
     return event.type === 'action' ? image.phase === 'after_action' ? '动作后自动截图' : '独立截图' : image.eventId === event.id ? '本检查截图' : '关联动作截图，非本检查独立取证';
   }
+  function triggerContext(scope) {
+    const declared = scope.scenario && scope.scenario.trigger, trigger = scopeTrigger(scope);
+    if (!declared && !trigger) return undefined;
+    const kind = declared && declared.kind || trigger && trigger.kind;
+    const label = kind === 'api' ? 'API触发' : kind === 'ui' ? 'UI触发' : '声明触发';
+    const source = trigger && trigger.actionIds.length ? ' · 来源动作 ' + trigger.actionIds.join(' / ') : ' · 无已核验来源动作';
+    const target = declared ? declared.kind === 'api' ? [declared.method, declared.path].join(' ') : actionNames[declared.action] || declared.action : '';
+    return node('p', 'trigger-context small muted', label + ' · ' + (trigger && trigger.status === 'pass' ? '已验证' : '未验证') + source + (target ? ' · ' + target : ''));
+  }
+  function renderSourceActions(entry, root, opened) {
+    const actions = [...new Set(entry.events.map(event => actionForEvent(entry.scope, event)).filter(Boolean))];
+    actions.forEach(action => {
+      const source = node('details', 'tech-evidence source-action'), list = node('dl', 'facts'); source.open = opened;
+      source.append(node('summary', '', '来源动作 ' + action.id + (action.intent ? ' · ' + action.intent : '')));
+      fact(list, '动作返回', action.actual, has(action, 'actual'), '未记录动作返回', true);
+      fact(list, '命令 / 参数', has(action, 'args') ? action.args : action.input, has(action, 'args') || has(action, 'input'), '未记录动作参数', true);
+      source.append(list); root.append(source);
+    });
+  }
+  function renderRequestResponse(entry, root) {
+    const section = node('section', 'request-response');
+    section.append(node('h3', '', '请求与响应'));
+    const apis = [...new Set(entry.events.flatMap(event => apisForEvent(entry.scope.caseIndex, event)))];
+    if (!apis.length) section.append(node('p', 'empty', '未关联真实请求与响应；原始断言结果保留，不能用接口 PASS 补齐 UI 核销。'));
+    apis.forEach(api => { const card = node('article', 'api-card'); card.append(apiEvidence(api)); section.append(card); });
+    root.append(section);
+  }
   function renderApiPreview(scope, event, label, stage) {
     const apis = apisForEvent(scope.caseIndex, event);
     if (!apis.length) return false;
@@ -56,20 +83,35 @@ export const reportClientEvidence = String.raw`
     picture.addEventListener('click', () => openImageViewer(image, event));
     picture.addEventListener('error', () => { if (picture.isConnected) { stage.classList.add('empty'); stage.replaceChildren(node('p', 'empty', '截图解码失败；技术信息保留在原始记录中。')); } }); stage.append(picture);
   }
-  function renderImages(scope, event, label, picker, stage) {
-    const candidates = imageCandidates(scope.caseIndex, event);
+  function renderImages(scope, event, label, picker, stage, candidates = imageCandidates(scope.caseIndex, event), attribution) {
+    const paint = image => { paintImage(scope, event, image, label, picker, stage); if (attribution && image && imageSafe(image)) label.textContent = attribution(image); };
     picker.replaceChildren();
     if (candidates.length > 1) candidates.forEach(image => {
-      const option = button((image.phase === 'after_action' ? '自动截图 · ' : '独立截图 · ') + (image.label || image.id), () => paintImage(scope, event, image, label, picker, stage));
+      const option = button((image.phase === 'after_action' ? '自动截图 · ' : '独立截图 · ') + (image.label || image.id), () => paint(image));
       option.dataset.imageId = image.id; picker.append(option);
     });
-    paintImage(scope, event, candidates[0], label, picker, stage);
+    paint(candidates[0]);
   }
   function renderEvidenceImage(entry) {
     const root = get('evidence-panel'), event = entry.event;
     if (!event) { root.append(node('p', 'empty', '此项未执行或未绑定，没有截图。')); return; }
-    const label = node('div', 'image-label'), picker = node('div', 'row small step-images'), stage = node('div', 'image-stage');
-    root.append(label, picker, stage); renderImages(entry.scope, event, label, picker, stage);
+    if (entryRole(entry) === 'support' || entryIsApi(entry) && entryRole(entry) !== 'ui') { root.append(node('p', 'empty', '辅助事实以请求与响应、来源动作与返回为证据。')); return; }
+    const testCase = data.cases[entry.scope.caseIndex], images = testCase.images || [], ids = entry.coverage && entry.coverage.imageIds;
+    const candidates = (Array.isArray(ids) ? [...new Set(ids)].map(id => images.find(image => image.id === id)).filter(Boolean)
+      : entryRole(entry) === 'ui' ? [] : images.filter(image => image.eventId === event.id && status(event) !== 'not_run')).filter(imageSafe);
+    const primary = node('section', 'evidence-primary'); root.append(primary);
+    if (candidates.length) {
+      const label = node('div', 'image-label'), picker = node('div', 'row small step-images'), stage = node('div', 'image-stage');
+      primary.append(label, picker, stage);
+      renderImages(entry.scope, event, label, picker, stage, candidates, image => (Array.isArray(ids) && testCase.verification && entryRole(entry) === 'ui' ? '本检查核销截图' : '本检查原始截图 · UI证据未核销') + ' · ' + (image.label || image.id) + ' · 来源事件 ' + image.eventId);
+    } else primary.append(node('p', 'empty', 'UI独立证据缺失 · 当前项没有可展示的独立截图；关联画面不计入UI核销。'));
+    const bound = new Set(candidates.map(image => image.id));
+    const associated = [...new Set(entry.events.flatMap(event => imageCandidates(entry.scope.caseIndex, event)))].filter(image => !bound.has(image.id) && imageSafe(image));
+    if (associated.length) {
+      const details = node('details', 'tech-evidence evidence-associated'), label = node('div', 'image-label'), picker = node('div', 'row small step-images'), stage = node('div', 'image-stage');
+      details.append(node('summary', '', '关联画面 · 不计入UI核销'), label, picker, stage); root.append(details);
+      renderImages(entry.scope, event, label, picker, stage, associated, image => '关联画面 · 来源事件 ' + image.eventId + (image.actionId ? ' · 来源动作 ' + image.actionId : '') + ' · 不计入UI核销 · ' + (image.label || image.id));
+    }
   }
   function caseVideo(caseIndex) {
     const flow = record(data.cases[caseIndex].flow), video = flow.video;

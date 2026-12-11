@@ -30,6 +30,7 @@ import { NAV_TIMEOUT_MS, SETTLE_MS, waitForLoad } from './action-waits.js';
 import { requestContext } from '../request-context.js';
 import { readJsonResult } from './json-result.js';
 import type { SessionValues } from './session-values.js';
+import { collectPageContexts, samePageContext } from '../shared/report-verification.js';
 
 const NO_FOLLOW = (fs.constants as unknown as Record<string, number>).O_NOFOLLOW ?? 0;
 
@@ -321,11 +322,17 @@ export class PageCommands {
     const startedAt = Date.now();
     const after = this.nt?.getLastFinishedActionId() ?? '';
     try {
+      const targetId = this.page.activeId() ?? this.page.sourceId(), nav = this.nt?.currentNav();
+      const before = await cdp.send('Page.getFrameTree').catch(() => undefined);
+      const contexts = collectPageContexts(before, targetId, nav);
       const data = await this.deps.flow.captureScreenshot(cdp, fullPage);
+      const current = collectPageContexts(await cdp.send('Page.getFrameTree').catch(() => undefined), this.page.activeId() ?? this.page.sourceId(), this.nt?.currentNav());
+      for (const context of contexts) context.stable = samePageContext(context, current.find(frame => frame.frame_id === context.frame_id));
+      const context = contexts.find(frame => frame.frame_id === before?.frameTree?.frame?.id);
       const buf = Buffer.from(data, 'base64');
       const file = this.writeScreenshot(buf);
       const endedAt = Date.now();
-      this.deps.trace({ t: 'screenshot', id, ts: startedAt, ts_end: endedAt, after, group, intent, path: file, full_page: fullPage, status: 'pass' });
+      this.deps.trace({ t: 'screenshot', id, ts: startedAt, ts_end: endedAt, after, group, intent, path: file, full_page: fullPage, status: 'pass', contexts, ...(context ? { context } : {}) });
       return this.ok(req, { path: file, full_page: fullPage, bytes: buf.length });
     } catch (error) {
       const message = redactText(error instanceof Error ? error.message : String(error));

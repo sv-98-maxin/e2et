@@ -1,4 +1,43 @@
 /** 验收数据投影片段：不能单独执行；core / views 在原位置嵌入，共用同一 IIFE，不操作 DOM。 */
+export const reportApiRelations = String.raw`
+  function apisForEvent(caseIndex, event) {
+    const testCase = data.cases[caseIndex], steps = testCase.steps.concat(testCase.appendix || []);
+    const step = steps.find(item => (item.eventIds || []).includes(event.id))
+      || (event.actionId ? steps.find(item => (item.actionIds || []).includes(event.actionId) || (item.eventIds || []).includes(event.actionId)) : undefined);
+    const apis = step ? step.apis || (step.api ? [step.api] : []) : [];
+    if (event.type !== 'assert' && event.type !== 'capture') return apis;
+    const references = (Array.isArray(event.evidence) ? event.evidence : [event.evidence]).concat(record(event.valueSource).from);
+    return apis.filter(api => references.some(reference => {
+      const evidence = record(reference);
+      if (typeof evidence.req_id === 'string') return evidence.req_id === api.reqId;
+      const req = record(evidence.req);
+      const nav = typeof req.nav === 'number' && Number.isInteger(req.nav) && req.nav >= 0 ? 'n' + req.nav : req.nav;
+      return typeof req.path === 'string' && typeof nav === 'string' && Number.isInteger(req.call_index)
+        && req.path === api.path && nav === api.nav && req.call_index === api.callIndex;
+    }));
+  }
+`;
+export const reportImageRelations = String.raw`
+  function imageCandidates(caseIndex, event) {
+    if (status(event) === 'not_run') return [];
+    const testCase = data.cases[caseIndex], images = testCase.images || [];
+    const step = testCase.steps.concat(testCase.appendix || []).find(item => (item.eventIds || []).includes(event.id))
+      || (event.actionId ? testCase.steps.concat(testCase.appendix || []).find(item => (item.actionIds || []).includes(event.actionId)) : undefined);
+    const preferred = event.type !== 'action' && step && (step.eventIds || []).slice().reverse().find(id => images.some(image => image.eventId === id));
+    const actionId = event.type === 'action' ? event.actionId || event.id : event.actionId;
+    const direct = images.filter(image => image.eventId === event.id);
+    const associated = actionId ? images.filter(image => image.actionId === actionId) : [];
+    const candidates = event.type === 'action' ? Array.from(new Set(direct.concat(associated))) : direct.length ? direct : associated;
+    const explicit = candidates.filter(image => image.phase !== 'after_action');
+    return (explicit.length ? explicit : candidates).sort((left, right) => {
+      if (preferred) {
+        if (left.eventId === preferred) return -1;
+        if (right.eventId === preferred) return 1;
+      }
+      return (event.type === 'action' ? Number(right.phase === 'after_action') - Number(left.phase === 'after_action') : 0) || left.sequence - right.sequence;
+    });
+  }
+`;
 export const reportAssertionProjection = String.raw`
   const operatorLabels = { contains: '包含', equals: '等于', eq: '等于', ne: '不等于', gt: '大于', lt: '小于', '==': '等于', '!=': '不等于', '>': '大于', '<': '小于', '>=': '不小于', '<=': '不大于', exists: '存在', absent: '不存在', visible: '元素可见' };
   const elementPropertyLabels = { count: '页面元素数量', text: '页面元素文本', 'image.complete': '图片加载状态', 'image.naturalWidth': '图片原始宽度', 'image.naturalHeight': '图片原始高度', overflowX: '横向溢出状态' };
@@ -195,7 +234,7 @@ export const reportEntriesProjection = String.raw`
       if (scope.scenario) scope.scenario.checks.forEach(plan => {
         const events = boundEvents(scope.caseIndex, scope.scenario, plan);
         events.forEach(event => handled.add(event.id));
-        entries.push({ scope, plan, event: events.find(event => ['fail', 'error'].includes(status(event))) || events[events.length - 1], events });
+        entries.push({ scope, plan, coverage: checkCoverage(scope.caseIndex, scope.scenario, plan), event: events.find(event => ['fail', 'error'].includes(status(event))) || events[events.length - 1], events });
         events.forEach(event => seen.add(event.id));
       });
       scope.events.filter(event => event.type === 'assert' && !handled.has(event.id) && !seen.has(event.id)).forEach(event => {
@@ -204,7 +243,17 @@ export const reportEntriesProjection = String.raw`
     });
     return entries;
   }
-  function entryState(entry) { return entry.plan ? planState(entry.events) : entry.event ? status(entry.event) : 'unverified'; }
+  function entryRole(entry) { return entry.coverage && entry.coverage.role || entry.plan && entry.plan.role; }
+  function entryState(entry) {
+    if (!entry.plan) return entry.event ? status(entry.event) : 'unverified';
+    const coverage = entry.coverage, original = planState(entry.events);
+    if (coverage && ['fail', 'error'].includes(coverage.status)) return coverage.status;
+    if (original === 'fail') return 'fail';
+    if (!coverage || !entryRole(entry) || coverage.status === 'unbound' || coverage.missing && coverage.missing.length) return 'unverified';
+    if (entryRole(entry) === 'ui' && !data.cases[entry.scope.caseIndex].verification) return 'unverified';
+    return coverage.status;
+  }
+  function entryIsApi(entry) { return entry.events.some(event => event.kind === 'api' || event.kind === 'request'); }
   function checkSubject(event) {
     const expect = assertionSpec(event);
     if (event.kind === 'api' || event.kind === 'request') return expect.path || expect.header || '接口字段';

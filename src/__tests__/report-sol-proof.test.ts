@@ -157,14 +157,15 @@ describe('report 真实判定回归（review-r2 反例）', () => {
   // finding 4: action group=A，assert 显式 group=B，B 不被吞进 A
   it('assert 显式 group B（action group A）B 独立成组不丢', async () => {
     const id = sid();
+    const context = { target_id: 'page', frame_id: 'main', loader_id: 'document', nav: 'n1' };
     const sp = shot(id, 'a1');
     appendTraceEvent(id, { t: 'action', id: 'a1', ts: 1, ts_end: 2, kind: 'click', intent: '动作-A', group: 'A', result: { ok: true }, requests: [], screenshot_path: sp });
-    appendTraceEvent(id, { t: 'assert', after: 'a1', kind: 'text', expect: { contains: '实测文案' }, actual: '实测文案', pass: true, evidence: [] });
-    appendTraceEvent(id, { t: 'assert', after: 'a1', kind: 'text', expect: { contains: '实测文案' }, actual: '实测文案', pass: true, evidence: [], group: 'B' });
+    appendTraceEvent(id, { t: 'assert', after: 'a1', kind: 'text', expect: { contains: '实测文案' }, actual: '实测文案', pass: true, evidence: [], context });
+    appendTraceEvent(id, { t: 'assert', after: 'a1', kind: 'text', expect: { contains: '实测文案' }, actual: '实测文案', pass: true, evidence: [], group: 'B', context });
     const spA = shot(id, 'a');
     const spB = shot(id, 'b');
-    appendTraceEvent(id, { t: 'screenshot', after: 'a1', group: 'A', path: spA });
-    appendTraceEvent(id, { t: 'screenshot', after: 'a1', group: 'B', path: spB });
+    appendTraceEvent(id, { t: 'screenshot', after: 'a1', group: 'A', path: spA, context });
+    appendTraceEvent(id, { t: 'screenshot', after: 'a1', group: 'B', path: spB, context });
     const plan = path.join(home, 'plan.json');
     fs.writeFileSync(plan, JSON.stringify(['A', 'B']));
     const { json, html } = await report(id, ['--plan', plan]);
@@ -314,11 +315,12 @@ describe('report 真实判定回归（review-r2 反例）', () => {
   // finding 8: page screenshot --group 完成态截图优先
   it('page screenshot --group 完成态截图优先于自动截图', async () => {
     const id = sid();
+    const context = { target_id: 'page', frame_id: 'main', loader_id: 'document', nav: 'n1' };
     const auto = shot(id, 'auto');
     appendTraceEvent(id, { t: 'action', id: 'a1', ts: 1, ts_end: 2, kind: 'fill', intent: '输入', group: 'A', result: { ok: true }, requests: [], screenshot_path: auto });
-    appendTraceEvent(id, { t: 'assert', after: 'a1', kind: 'absent', expect: 'css=.tip', actual: { resolved: false }, pass: true, evidence: [] });
+    appendTraceEvent(id, { t: 'assert', after: 'a1', kind: 'absent', expect: 'css=.tip', actual: { resolved: false }, pass: true, evidence: [], context });
     const completion = shot(id, 'done');
-    appendTraceEvent(id, { t: 'screenshot', after: 'a1', group: 'A', path: completion });
+    appendTraceEvent(id, { t: 'screenshot', after: 'a1', group: 'A', path: completion, context });
     const { json } = await report(id);
     expect(json.conclusion).toBe('PASS');
   });
@@ -702,9 +704,9 @@ describe('report 真实判定回归（review-r2 反例）', () => {
     const id = sid();
     const ref = blob(id, '{"data":{"tip":"ok"}}');
     appendTraceEvent(id, { t: 'request', id: 'r1', path: '/ok.json', nav: 'n1', call_index: 1, method: 'GET', url: 'https://example.test/ok.json', status: 200, resource_type: 'XHR', resp_headers: { 'Content-Type': 'application/json', 'Eagleeye-Traceid': 'trace-blocked-200' }, resp_body_ref: ref });
-    // 无断言后完成态截图 → BLOCKED
+    // 接口已返回，但正式检查未执行 → BLOCKED；辅助 API 无需页面截图。
     appendTraceEvent(id, { t: 'action', id: 'a1', ts: 1, ts_end: 2, kind: 'click', intent: '动作-A', group: 'A', result: { ok: true }, requests: [] });
-    appendTraceEvent(id, { t: 'assert', after: 'a1', kind: 'api', pass: true, expect: { path: 'data.tip', op: '==', value: 'ok' }, actual: 'ok', evidence: [{ req_id: 'r1' }] });
+    appendTraceEvent(id, { t: 'assert', after: 'a1', kind: 'api', pass: false, executed: false, status: 'not_run', expect: { path: 'data.tip', op: '==', value: 'ok' }, actual: 'ok', evidence: [{ req_id: 'r1' }] });
     const { json } = await report(id);
     const traces = evidenceCards(evidenceDom(json)).flatMap(card => card.querySelectorAll('.trace-id'));
     expect(traces).toHaveLength(1);

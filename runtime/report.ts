@@ -5,7 +5,8 @@
 import type { ApiRef, IRv2, Step } from './types.js';
 import type { RequestRecord } from './request-tracker.js';
 import type { AcceptanceSnapshot, ReportCase, ReportData, ReportEvent, ReportImage, ReportRun, ReportStep, ReportStepApi } from './shared/report-model.js';
-import { projectReportFacts } from './shared/report-finalize.js';
+import { bindAcceptance, projectReportFacts, stricterResult } from './shared/report-finalize.js';
+import { computeAcceptanceCoverage, reportVerification } from './shared/acceptance.js';
 import { redactText, redactUrl } from './shared/url-safety.js';
 import { createHash, randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
@@ -164,12 +165,18 @@ export function buildReport(ir: IRv2, outcomes: StepOutcome[], options: {
     recording: { ...ir.provenance },
     ...(options.acceptance ? { acceptance: options.acceptance } : {}),
   };
+  if (options.acceptance) {
+    bindAcceptance(reportCase.events ?? [], options.acceptance);
+    reportCase.acceptanceCoverage = computeAcceptanceCoverage(options.acceptance.document, reportCase.events ?? [], reportCase.images ?? []);
+  }
+  reportCase.verification = reportVerification(reportCase);
+  reportCase.result = stricterResult(reportCase.result, reportCase.verification.result);
   return projectReportFacts({
     report_schema_version: 2,
     title: ir.name,
     url: ir.url,
     env: reportCase.run!.env,
-    result,
+    result: reportCase.result,
     summary: reportCase.summary!,
     sessionId: reportCase.run!.id,
     toolVersion: reportCase.run!.toolVersion,

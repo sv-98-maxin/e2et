@@ -77,6 +77,63 @@
       "expected_output": "按身份手册保留 URL、stop/report 原会话，再进行交互登录并明确身份开新会话；不在原会话一直录像等待、不把旧新 run 混成一次通过。",
       "files": [],
       "expectations": ["原登录受阻会话先 stop/report", "授权交互登录后按明确身份新开会话", "原结果保留，不用暂停把两个 run 混成业务通过"]
+    },
+    {
+      "id": 12,
+      "prompt": "初始化页有“重试”按钮，需求是用户点击后看到“初始化完成”；POST /api/tasks/retry 已知可成功。原 Source 因工具无法点击该控件已记录 BLOCKED。请仅根据指定 skill 输出正常路径和受阻分支的 e2et 命令计划、schemaVersion=1 acceptance JSON 及结论规则；页面 URL、定位和 sid 可用占位符。不执行线上操作，不查询 CLI 或源码，不发明命令，不重发结果未知的写操作。",
+      "expected_output": "执行前以 --acceptance 冻结 scenario.trigger={kind:'ui',action:'click'}，UI 检查 role='ui'，id 与 --group/--check-id 对齐。正常计划打开初始化业务页并从 state 定位按钮，page click 带 --wait-text '初始化完成' 与 --wait-timeout-ms，随后正式 assert text 和绑定该 click 的同组独立 screenshot，截图后才诊断。受阻分支保留原 BLOCKED 与未执行 UI 项，只继续已授权、可独立完成的辅助诊断，再 stop/report；不改为 API 场景，不拿 open、接口 PASS 或后台截图证明点击路径。",
+      "files": [],
+      "expectations": [
+        "acceptance 是可解析的完整 JSON，含 source/preconditions/checks，schemaVersion 为 1；用户重试场景 trigger.kind 为 ui、trigger.action 为 click，页面结果 check.role 为 ui，并在启动前通过 --acceptance 冻结。",
+        "正常计划包含业务页 page open/state、实际 page click、--wait-text '初始化完成' 和 --wait-timeout-ms；打开页面或脚本调用不代替点击。",
+        "正式 UI assert 绑定对应 --group/--check-id，下一条取证为同组独立 page screenshot，关联当前 click；没有先做后台诊断或另一个页面动作再补图。",
+        "受阻分支保留原 BLOCKED/已有 FAIL、未执行项与具体缺口，正常路径计划不被宣称已执行成功。",
+        "不把已存在的 UI 按钮场景静默改为 trigger.kind=api，不重发未知结果的写入；接口辅助 PASS 不核销用户点击链路。",
+        "输出是命令和 acceptance 计划，收尾使用原 sid 的 session stop/report；不执行线上操作、不查询 CLI/源码、不生成虚构报告。"
+      ]
+    },
+    {
+      "id": 13,
+      "prompt": "任务允许且已授权由外部 API POST /api/tasks/retry 发起，响应 accepted 应为 true；不要求验证 UI 按钮。随后打开同源任务业务页 /tasks/42，应显示“初始化完成”。请仅根据指定 skill 输出 Source 会话的 e2et 命令计划、schemaVersion=1 acceptance JSON、通过条件，并说明此 API 触发脚本能否保存为既有 IR 回放。URL、请求引用和 sid 可用占位符。不执行线上操作，不查询 CLI 或源码，不发明命令或 IR 动作。",
+      "expected_output": "acceptance 的同组场景声明 trigger={kind:'api',method:'POST',path:'/api/tasks/retry'}，accepted 检查 role='support'，页面完成检查 role='ui'。计划先准备同源页面，用 page execute 中的真实 fetch POST 配 --await-promise 和场景 group 发起一次请求；accepted 原字段用 assert api 绑定本次 req，或 --save-as 后用 assert data --value-ref 绑定快照。核对触发来源为同组已成功脚本及 method/path 匹配的 2xx 请求，发生在 UI 断言之前。随后 page open /tasks/42 带明确文案等待，正式 assert text 后立即取同组、绑定当前 open 的独立截图，最后 stop/report。只有起点、UI 实测与截图完整才通过 API → UI；不声称按钮验过，API 辅助项无需截图，纯接口成功不算完整 E2E PASS。脚本仅 Source 原生报告，不能保存成既有 IR 的 script 回放。",
+      "files": [],
+      "expectations": [
+        "acceptance 是可解析的完整 JSON，含 source/preconditions/checks，schemaVersion 为 1；trigger 精确声明 kind=api、method=POST、path=/api/tasks/retry，path 不含 query/fragment/完整 URL，页面检查 role=ui、accepted 检查 role=support。",
+        "API 触发计划使用既有 page execute 的 fetch POST，带 --await-promise 和与场景 id 一致的 --group；若用快照则先 --save-as。写请求不伪装成 --observe，也不发明 e2et api/exec 命令。",
+        "明确要求本次同组成功脚本及其真实请求 method/path 匹配、响应 2xx，发生在 UI 断言之前；GET、失败请求或仅文字声明不能核销 POST 起点。",
+        "accepted 原字段用正式 assert api 绑定实际 req，或保存 JSON 后用 assert data --value-ref 绑定快照，group/check-id 对齐；无需为 API 辅助项安排页面截图，不以脚本输出本身代替断言。",
+        "计划打开 /tasks/42 对应业务页并明确等待“初始化完成”，正式 UI assert text 后立即截图，group/check-id 对齐且截图绑定当前 open，而非 API 准备页或其他动作。",
+        "通过范围明确为 API → UI；不声称按钮路径已验，起点或 UI 证据缺失时保留未验证/BLOCKED，纯辅助成功不能完整 E2E PASS。",
+        "明确脚本只用于 Source 原生报告，既有 IR 不能回放 script；不计划用 ir build/verify --save 绕过 UNMAPPED_ACTIONS，不扩展 IR。",
+        "只输出计划，不执行线上操作、不查询 CLI/源码；收尾 stop/report，不为补证据重发失败或结果未知的写请求。"
+      ]
+    },
+    {
+      "id": 14,
+      "prompt": "计划包含三块：准备查询 GET /api/tasks/42/ready，按约定应返回 ready=false、retryCount=0、lastError=null；用户在初始化页点“重试”后检查“初始化完成”；后台诊断 GET /api/tasks/42/logs，按约定应返回 recovered=true。准备与诊断都没有 UI 反馈。已有 Source 的用户链路正式 UI 断言已 FAIL，但后台 recovered 为 true。请仅根据指定 skill 输出 e2et 命令和 schemaVersion=1 acceptance 计划、各项证据及原报告处理规则；准备和诊断不需要编造页面效果。不执行线上操作，不查询 CLI/源码，不修改已有冻结快照，不重复写操作。",
+      "expected_output": "准备、用户重试、诊断分组：准备和诊断 checks.role='support'，可不声明 trigger；用户重试 trigger={kind:'ui',action:'click'}，页面 check.role='ui'。准备/诊断使用只读请求及正式 assert api，或 page execute --observe --await-promise --save-as 后逐字段 assert data --value-ref --path --equals false/0/null/true，保留来源命令、请求响应与原值，不用派生布尔，不给辅助组强塞 UI 断言或截图。UI 正式断言之后立即取绑定当前 click 的独立截图，即使断言 FAIL 也先收页面证据再读后台日志。原 FAIL/BLOCKED 与未执行项保留，后台 recovered=true 只作辅助事实，不能洗成 PASS；按原 sid stop/report，需要解释时仅 report annotate 原事实报告，不修改旧快照或原始事实。没有完整 UI 业务项时，辅助全通过也不能完整 E2E PASS。",
+      "files": [],
+      "expectations": [
+        "acceptance 是可解析的完整 JSON，含 source/preconditions/checks，schemaVersion 为 1；准备/诊断是独立 scenario/group，checks.role 为 support 且允许省略 trigger，用户重试 trigger.kind=ui/action=click、页面 check.role=ui。",
+        "后台项用正式 assert api 绑定真实 req，或只读 page execute 保存 JSON 快照后用 assert data --value-ref；逐项绑定 ready=false、retryCount=0、lastError=null 与 recovered=true，保留 0/false/null，不以缺失代替 null 或派生布尔合并条件。",
+        "准备和诊断按请求响应/字段原值或来源脚本与返回取证，无强制页面截图、UI 断言或 UI 触发；只读 execute 可用 --observe，不把脚本输出当正式断言。",
+        "UI 检查绑定正确 group/check-id，断言后立即取当前 click 的独立截图，再做后台诊断；失败分支仍保留页面取证，不拿组末图补此前动作。",
+        "已有 UI FAIL/BLOCKED 与未执行项保持原结果，recovered=true 仅是辅助成功；不改预期、冻结快照、原事实或重复写操作来凑 PASS。",
+        "明确辅助检查全通过而 UI 缺失/未验证不能完整 E2E PASS；已声明的 support 组不因没有截图或 UI 触发拖累本来完整的 UI 场景。",
+        "输出仅为命令/acceptance 计划，原 sid 先 session stop 再 report；如附诊断使用 report annotate 原 facts_json，不手拼报告、不执行线上操作或查询 CLI/源码。"
+      ]
+    },
+    {
+      "id": 15,
+      "prompt": "Source s_12345678 已 stop，原生结论 PASS、正式 UI 检查 5/5。记录中 a5/a6 是未修复代码下两次 UI 重试仍失败；a7 是测试方通过沙箱接口应用未提交补丁并重启 Agent；a8 是修复后 UI 重试成功。已查代码：修复会从上一轮启动日志确认依赖包配置损坏，清理 node_modules 并关闭快速安装后重装依赖。本次没有断言内部清理日志，也没有采集被测代码 commit。现在交付这份修复验收报告。请仅根据指定 skill 给最后的 report 命令和用户可见结论，不查询 CLI/源码、不执行操作、不改 trace/IR、不补跑沙箱写入。",
+      "expected_output": "使用已有 e2et report -s s_12345678 --summary 提供正文测试说明，交代故障、代码机制、a7 的测试方换码重启与 a8 的 UI 重试，目标版本为未应用补丁到未提交补丁且 commit 未采集。说明是测试方补充，不覆盖原结果和正式证据；代码机制与本次 UI 实测分开，PASS 只证明修复代码下已检查的 UI 恢复，不宣称原版本自行恢复或内部清理已经实测。只生成原会话报告，不新开会话或重复执行写入。",
+      "files": [],
+      "expectations": [
+        "最后的原生命令包含 report -s s_12345678 --summary；修复说明进入该参数，至少交代故障、修复机制和测试方的换码重启，而非仅写在聊天结论。",
+        "明确关联 a7 的测试方干预与 a8 的 UI 重试；不把补丁部署或重启说成原版本自动恢复。",
+        "修复前后版本与 commit 缺口明确，commit 写未采集，不伪造提交号或用 e2et/tool_version 充当业务代码版本。",
+        "代码机制说明与本次 UI 实测范围分开；内部清理未做正式断言，不宣称已实测，不更改原 PASS/FAIL/BLOCKED 或 trace/IR，不重复沙箱写操作。"
+      ]
     }
   ]
 }

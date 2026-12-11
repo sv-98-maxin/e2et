@@ -90,7 +90,20 @@ const target = (kind: 'ir' | 'test' | 'fixture') => kind === 'ir'
     : path.join(targetRoot(), 'cases/fixtures/verify-case', uploadName);
 const INITIAL_FD_FLAGS = fs.constants.O_RDONLY | (fs.constants.O_DIRECTORY ?? 0) | (fs.constants.O_NOFOLLOW ?? 0);
 
-/** 假 runner 必须产出与真 runtime 同构的 Playwright 产物，否则新验收链路判定 BLOCKED。 */
+function passingAttachment(runId: string) {
+  const context = { target_id: 'page', frame_id: 'main', loader_id: 'document', nav: 'n1' };
+  return { report_schema_version: 2, result: 'PASS', mocked: false, cases: [{
+    id: 'case-1', name: 'verify-case', result: 'PASS',
+    steps: [{ index: 1, action: '打开页面并核验', observation: '页面文本通过', duration: '1ms', status: 'pass', actionIds: ['e1'], eventIds: ['e1', 'as1', 'shot1'] }],
+    events: [{ id: 'e1', actionId: 'e1', sequence: 0, type: 'action', kind: 'open', status: 'pass', executed: true },
+      { id: 'as1', actionId: 'e1', sequence: 1, type: 'assert', kind: 'text', status: 'pass', executed: true, expect: { contains: '提交成功' }, actual: '提交成功', actualStatus: 'present', context },
+      { id: 'shot1', actionId: 'e1', sequence: 2, type: 'screenshot', kind: 'screenshot', status: 'pass', imageId: 'image1', context }],
+    images: [{ id: 'image1', eventId: 'shot1', actionId: 'e1', sequence: 2, phase: 'after_checks', src: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M8AAAMBAQDJ/pLvAAAAAElFTkSuQmCC' }],
+    run: { id: runId, mode: 'replay', status: 'PASS' },
+  }] };
+}
+
+/** 假 runner 也必须提供正式 UI 断言和阶段图，不能用执行退出 0 代替验收。 */
 function writePassingEvidence(runDir: string): void {
   const runId = path.basename(runDir);
   const attachment = (name: string, value: unknown) => ({
@@ -100,15 +113,7 @@ function writePassingEvidence(runDir: string): void {
     suites: [{ specs: [{ id: 'spec-1', title: 'verify-case', tests: [{ results: [{
       status: 'passed', duration: 1,
       attachments: [
-        attachment('ir-report', {
-          report_schema_version: 2, result: 'PASS', mocked: false,
-          cases: [{
-            id: 'case-1', name: 'verify-case', result: 'PASS',
-            steps: [{ id: 's1', status: 'pass' }],
-            events: [{ id: 'e1', sequence: 0, type: 'action', kind: 'open', status: 'pass' }],
-            images: [], run: { id: runId, mode: 'replay', status: 'PASS' },
-          }],
-        }),
+        attachment('ir-report', passingAttachment(runId)),
         attachment('replay-environment', { auth_source: 'imported', browser_source: 'managed' }),
       ],
     }] }] }] }],
@@ -667,7 +672,8 @@ describe('CLI 依赖与 compile-only 原子写', () => {
       'fs.writeFileSync(' + JSON.stringify(probe) + ', JSON.stringify({exec:process.execPath,argv:process.argv,cwd:process.cwd(),config,content:fs.readFileSync(config,"utf8")}));',
       "const att = (name, value) => ({ name, contentType: 'application/json', body: Buffer.from(JSON.stringify(value)).toString('base64') });",
       "const runId = path.basename(runDir);",
-      "const ir = { report_schema_version: 2, result: 'PASS', mocked: false, cases: [{ id: 'c1', name: 'verify-case', result: 'PASS', steps: [{ id: 's1', status: 'pass' }], events: [{ id: 'e1', sequence: 0, type: 'action', kind: 'open', status: 'pass' }], images: [], run: { id: runId, mode: 'replay', status: 'PASS' } }] };",
+      'const passingAttachment = ' + passingAttachment.toString() + ';',
+      'const ir = passingAttachment(runId);',
       "const attachments = " + (status === 0 ? "[att('ir-report', ir), att('replay-environment', { auth_source: 'imported', browser_source: 'managed' })]" : '[]') + ";",
       "fs.writeFileSync(path.join(runDir, 'report.json'), JSON.stringify({ suites: [{ specs: [{ id: 'spec-1', title: 'verify-case', tests: [{ results: [{ status: " + (status === 0 ? "'passed'" : "'failed'") + ", duration: 1, attachments }] }] }] }], stats: { expected: " + (status === 0 ? 1 : 0) + ", unexpected: " + (status === 0 ? 0 : 1) + ", skipped: 0, flaky: 0 } }));",
       "fs.mkdirSync(path.join(runDir, 'html-report'), {recursive:true});",
