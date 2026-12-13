@@ -1,5 +1,6 @@
-import { reportAssertionProjection } from './report-client-checks.js';
-import { UI_ACTION_KINDS } from './report-verification.js';
+import { reportAssertionProjection } from './checks.js';
+import { UI_ACTION_KINDS } from '../report-verification.js';
+import { reportCaseResultCountsProjection, reportCaseStatsProjection, reportCoverageTallyProjection } from './projection.js';
 
 /**
  * 报告页浏览器脚本片段 1/3：数据、状态、覆盖判定。
@@ -37,21 +38,7 @@ export const reportClientCore = String.raw`
   const replayChapterKinds = new Set(['debug:trigger', 'debug:paused', 'debug:resumed', 'debug:disable']);
   const isReplayChapter = event => event.type === 'action' || replayChapterKinds.has(event.kind);
   const actionTitle = event => event.intent || actionNames[event.kind] || event.kind;
-` + reportAssertionProjection.slice(1) + String.raw`
-  function caseStats(caseIndex) {
-    const events = allEvents[caseIndex], testCase = data.cases[caseIndex];
-    const actions = events.filter(event => event.type === 'action');
-    const assertions = events.filter(event => event.type === 'assert');
-    const screenshots = events.filter(event => event.type === 'screenshot');
-    const meta = [];
-    if (actions.length) meta.push(actions.filter(isUiAction).length + ' 个UI操作 · ' + actions.filter(event => !isUiAction(event)).length + ' 个辅助执行');
-    if (assertions.length) meta.push(assertions.filter(event => status(event) === 'pass').length + '/' + assertions.length + ' 断言');
-    if (screenshots.length) meta.push(screenshots.length + ' 张截图');
-    return {
-      meta: meta.join(' · ') || '无执行记录',
-      duration: span(testCase.run && testCase.run.startedAt, testCase.run && testCase.run.endedAt),
-    };
-  }
+` + reportAssertionProjection.slice(1) + reportCaseStatsProjection + String.raw`
   const scopes = [];
   let currentCase = 0, selectedCheck, lastFocus;
 
@@ -125,20 +112,11 @@ export const reportClientCore = String.raw`
     return coverage && coverage.triggerStatus ? { kind: scope.scenario.trigger && scope.scenario.trigger.kind, status: coverage.triggerStatus, actionIds: coverage.triggerActionIds || [] } : undefined;
   }
   function coverageSummary() {
-    const caseResults = data.cases.map(executionResult);
-    const passedCases = caseResults.filter(result => result === 'PASS').length;
-    const failedCases = caseResults.filter(result => result === 'FAIL').length;
-    const blockedCases = caseResults.filter(result => result === 'BLOCKED').length;
-    const original = data.cases.every(testCase => testCase.sessionResult || testCase.run) ? failedCases ? 'FAIL' : blockedCases ? 'BLOCKED' : 'PASS' : data.result;
+` + reportCaseResultCountsProjection.slice(1) + String.raw`
     get('execution').replaceChildren(badge(original.toLowerCase(), '原始执行结果 ' + original),
       node('span', 'small muted', '用例 ' + passedCases + '/' + data.cases.length + ' 通过'),
       node('span', 'small muted', failedCases ? failedCases + ' 个失败' : blockedCases ? blockedCases + ' 个阻断' : '全部通过'));
-    const verified = data.cases.map(testCase => testCase.verification).filter(Boolean), unknown = data.cases.length - verified.length;
-    const results = data.cases.map(verificationState);
-    const state = data.result === 'FAIL' || results.includes('fail') ? 'fail' : data.result === 'BLOCKED' || results.includes('blocked') ? 'blocked' : unknown ? 'unverified' : 'pass';
-    const ranges = [...new Set(verified.map(item => item.scope === 'declared' ? '已声明验收项' : '已观测断言'))];
-    const count = role => verified.reduce((sum, item) => ({ total: sum.total + item[role].total, passed: sum.passed + item[role].passed }), { total: 0, passed: 0 });
-    const ui = count('ui'), support = count('support');
+` + reportCoverageTallyProjection.slice(1) + String.raw`
     get('coverage').replaceChildren(badge(state, '验收结论 ' + (state === 'unverified' ? '未核销' : state.toUpperCase())),
       node('span', 'small muted', unknown ? '结果范围未知 · ' + verified.length + '/' + data.cases.length + ' 用例提供核销结果' : '结果范围 · ' + ranges.join(' / ')),
       node('span', 'small muted', verified.length ? 'UI已核销 ' + ui.passed + '/' + ui.total : 'UI证据未核销'),

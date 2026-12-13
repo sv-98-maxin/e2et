@@ -4,6 +4,7 @@ import type { Check } from '../types.js';
 import { createValueContext } from '../value.js';
 import { RequestTracker } from '../request-tracker.js';
 import { makeCdpPage } from './cdp-mock.js';
+import type { Page } from '@playwright/test';
 
 function mockLocatorProxy(inner: Record<string, any> = {}) {
   const proxy: any = new Proxy({}, {
@@ -896,4 +897,92 @@ describe('compare 合同：missing/null/值边界', () => {
     }];
     await expect(executeChecks(page, checks, createValueContext(), reqTracker, 5000)).rejects.toThrow('非合法 JSON');
   });
+});
+
+// 原 lead-native-budget-proof / lead-native-poll-budget-proof 的 7 条预算反例：
+// 正剩余预算必须读到真实值，预算耗尽必须在读取前失败，原生等待必须收到递减后的 timeout。
+describe('原生完成预算反例', () => {
+  it('field_value 在正剩余预算内执行 evaluate 读取', async () => {
+    const calls: unknown[] = [];
+    const loc = { evaluate: vi.fn(async (fn: unknown) => {
+      calls.push(fn);
+      return { read_mode: 'value', value: 'factory' };
+    }) };
+    const page = { getByLabel: () => loc } as unknown as Page;
+    const check: Check = { assert: { field_value: { label: 'producer', value: { literal: 'factory' }, locator: { label: 'producer' }, read_mode: 'value' } } };
+    await executeChecks(page, [check], createValueContext(), new RequestTracker(), 100);
+    expect(calls).toHaveLength(1);
+  });
+
+  it('capture.from_element 在正剩余预算内执行 evaluate 读取', async () => {
+    const calls: unknown[] = [];
+    const loc = { evaluate: vi.fn(async (fn: unknown) => {
+      calls.push(fn);
+      return { read_mode: 'text', value: 'factory' };
+    }) };
+    const page = { getByLabel: () => loc } as unknown as Page;
+    const vctx = createValueContext();
+    const check: Check = { capture: { from_element: { label: 'producer' }, as: 'producer', lineage: 'queried', read_mode: 'text' } };
+    await executeChecks(page, [check], vctx, new RequestTracker(), 100);
+    expect(vctx.resolve({ ref: 'producer' })).toBe('factory');
+    expect(calls).toHaveLength(1);
+  });
+
+  it('exhausted field_value budget fails before evaluate', async () => {
+    const evaluate = vi.fn(async () => ({ read_mode: 'value', value: 'factory' }));
+    const page = { getByLabel: () => ({ evaluate }) } as unknown as Page;
+    const check: Check = { assert: { field_value: { label: 'producer', value: { literal: 'factory' }, locator: { label: 'producer' }, read_mode: 'value' } } };
+    await expect(executeChecks(page, [check], createValueContext(), new RequestTracker(), 0)).rejects.toThrow();
+    expect(evaluate).not.toHaveBeenCalled();
+  });
+
+  it('exhausted capture.from_element budget fails before evaluate', async () => {
+    const evaluate = vi.fn(async () => ({ read_mode: 'text', value: 'factory' }));
+    const loc = { evaluate };
+    const page = { getByLabel: () => loc } as unknown as Page;
+    const check: Check = { capture: { from_element: { label: 'producer' }, as: 'producer', lineage: 'queried', read_mode: 'text' } };
+    await expect(executeChecks(page, [check], createValueContext(), new RequestTracker(), 0)).rejects.toThrow();
+    expect(evaluate).not.toHaveBeenCalled();
+  });
+
+  it('toast forwards remaining timeout to its native innerText', async () => {
+    const calls: Array<{ timeout?: number } | undefined> = [];
+    const loc: any = {
+      count: async () => 1,
+      nth: () => loc,
+      or: () => loc,
+      innerText: async (options?: { timeout?: number }) => {
+        calls.push(options);
+        return 'saved';
+      },
+    };
+    const page = { getByRole: () => loc } as unknown as Page;
+    await executeChecks(page, [{ assert: { toast: 'saved' } }], createValueContext(), new RequestTracker(), 100);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.timeout).toEqual(expect.any(Number));
+    expect(calls[0]?.timeout).toBeGreaterThan(0);
+    expect(calls[0]?.timeout).toBeLessThanOrEqual(100);
+  });
+
+  it('text forwards remaining timeout to its native innerText', async () => {
+    const calls: Array<{ timeout?: number } | undefined> = [];
+    const loc = { innerText: async (options?: { timeout?: number }) => {
+      calls.push(options);
+      return 'saved';
+    } };
+    const page = { locator: () => loc } as unknown as Page;
+    await executeChecks(page, [{ assert: { text: { contains: 'saved' } } }], createValueContext(), new RequestTracker(), 100);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.timeout).toEqual(expect.any(Number));
+    expect(calls[0]?.timeout).toBeGreaterThan(0);
+    expect(calls[0]?.timeout).toBeLessThanOrEqual(100);
+  });
+
+  it('predicate 永不完成 → deadline 到报 poll timeout（不挂起）', async () => {
+    const loc = { innerText: () => new Promise<string>(() => {}) };
+    const page = { locator: () => loc } as unknown as Page;
+    await expect(
+      executeChecks(page, [{ assert: { text: { contains: 'never' } } }], createValueContext(), new RequestTracker(), 50),
+    ).rejects.toThrow('poll timeout');
+  }, 5000);
 });

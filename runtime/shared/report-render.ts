@@ -1,7 +1,7 @@
 import type { ReportData } from './report-model.js';
 import { displayData } from './report-display.js';
-import { reportStyles } from './report-styles.js';
-import { reportClientScript } from './report-client.js';
+import { reportStyles } from './report-ui/styles.js';
+import { reportClientScript } from './report-ui/client.js';
 
 export type {
   ReportData, ReportCase, ReportStep, ReportStepApi, ReportEvent, ReportImage, ReportRun,

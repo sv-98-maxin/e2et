@@ -6,7 +6,7 @@ import { readTrace, parseTrace } from '../ir/trace-reader.js';
 import { checkIr } from '../ir/check.js';
 import { judgeIr } from '../ir/judge.js';
 import { parseIRv2 } from '../ir/schema.js';
-import { irDigest, renderIR, testDigest } from '../render/render.js';
+import { irDigest, renderIR, testDigest } from '../compiler/render.js';
 import { isSafeFixtureName } from '../shared/step-input.js';
 import { readTraceBlob } from '../daemon/trace.js';
 import { linkedPath } from '../path-safety.js';

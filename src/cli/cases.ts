@@ -1,8 +1,8 @@
 import * as path from 'node:path';
 import * as fs from 'node:fs';
 import { resolveSystemChrome } from '../browser/managed-browser.js';
-import { renderIR } from '../render/render.js';
-import { irDigest, testDigest } from '../render/render.js';
+import { renderIR } from '../compiler/render.js';
+import { irDigest, testDigest } from '../compiler/render.js';
 import { e2etRoot } from '../daemon/session-meta.js';
 import { linkedPath } from '../path-safety.js';
 import { profileMasterExists } from '../browser/profile-browser.js';

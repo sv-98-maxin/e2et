@@ -38,15 +38,17 @@ jobs:
           NODE
       - name: Typecheck
         run: npm run typecheck
+      - name: Runtime typecheck
+        run: npx --no-install tsc -p tsconfig.runtime.json --noEmit
       - name: Architecture self-test and check
         run: |
           npm run check:architecture -- --self-test
           npm run check:architecture
       - name: Build source
         run: npm run build
-      - name: Existing source tests
+      - name: Source core contract tests
         run: npm test -- --pool=forks --no-cache
-      - name: Runtime logic tests
+      - name: Runtime core contract tests
         run: npm run test:runtime
       - name: Bundle and pack
         id: pack
@@ -71,6 +73,9 @@ jobs:
           if-no-files-found: warn
           path: |
             ~/.e2et/workspace/package-verification-*/receipt.json
+            ~/.e2et/workspace/package-verification-*/report-ui/**
+            ~/.e2et/workspace/package-verification-*/work-root/**/screenshots/**
+            ~/.e2et/workspace/package-verification-*/work-root/**/reports/**
             ~/.e2et/workspace/package-verification-*/**/report.json
             ~/.e2et/workspace/package-verification-*/**/report.html
             ~/.e2et/workspace/package-verification-*/**/html-report/**

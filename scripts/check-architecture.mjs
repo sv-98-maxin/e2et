@@ -6,7 +6,7 @@ import ts from 'typescript';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const REAL_SRC = path.join(ROOT, 'src');
-const LOWER = new Set(['cases', 'report', 'daemon', 'browser', 'ir', 'shared']);
+const LOWER = new Set(['compiler', 'cases', 'report', 'daemon', 'browser', 'ir', 'shared']);
 const CYCLE_LAYERS = new Set(['cli', 'cases', 'report', 'daemon']);
 const ACTION_PRIMITIVES = new Set(['interactions.ts', 'actions.ts', 'assert.ts', 'capture.ts', 'mock.ts']);
 
@@ -220,17 +220,21 @@ function selfTest() {
 
   const browser = write('browser', 'page.ts', `import type { X } from '../cli/router.js';\nexport const page = 1;\n`);
   const ir = write('ir', 'ir.ts', `import type { X } from '../cli/router.js';\nexport const ir = 1;\n`);
+  const compiler = write('compiler', 'render.ts', `import type { X } from '../cli/router.js';\nexport const render = 1;\n`);
   files.add(browser);
   files.add(ir);
+  files.add(compiler);
   const lowerReverse = runChecks(files, src, src);
   if (!lowerReverse.violations.some((violation) => violation.includes('browser/page.ts -> cli:cli/router.ts'))
-    || !lowerReverse.violations.some((violation) => violation.includes('ir/ir.ts -> cli:cli/router.ts'))) {
-    throw new Error('self-test lower-reverse: expected browser and ir violations');
+    || !lowerReverse.violations.some((violation) => violation.includes('ir/ir.ts -> cli:cli/router.ts'))
+    || !lowerReverse.violations.some((violation) => violation.includes('compiler/render.ts -> cli:cli/router.ts'))) {
+    throw new Error('self-test lower-reverse: expected browser, ir, and compiler violations');
   }
 
   resetLegal();
   fs.writeFileSync(browser, `import { value } from '../shared/shared.js';\nexport const page = value;\n`);
   fs.writeFileSync(ir, `export const ir = 1;\n`);
+  fs.writeFileSync(compiler, `export const render = 1;\n`);
   const report = write('report', 'report.ts', 'export const report = 1;\n');
   files.add(report);
   fs.writeFileSync(router, `import { report } from '../report/report.js';\nimport { page } from '../browser/page.js';\nimport { client } from '../daemon/client.js';\nimport { result } from '../cases/case.js';\nexport const entry = report + page + client + result;\n`);

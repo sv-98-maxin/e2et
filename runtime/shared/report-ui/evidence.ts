@@ -1,5 +1,5 @@
 /** 报告页浏览器脚本片段 3/4：证据图片与回放画面渲染；与 core / views 同一 IIFE 作用域。 */
-import { recordingOffsetMs } from './recording-time.js';
+import { recordingOffsetMs } from '../recording-time.js';
 export const reportClientEvidence = String.raw`
   const recordingOffsetMs = ${recordingOffsetMs.toString()};
   function replayIconPath(name) {

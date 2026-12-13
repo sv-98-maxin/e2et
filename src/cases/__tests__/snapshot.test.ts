@@ -4,7 +4,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { IRv2 } from '../../ir/schema.js';
-import { irDigest, renderIR } from '../../render/render.js';
+import { irDigest, renderIR } from '../../compiler/render.js';
 import { loadStaticCase, parseTestHeader } from '../snapshot.js';
 
 const dirs: string[] = [];

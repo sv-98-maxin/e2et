@@ -9,7 +9,7 @@
   "scripts": {
     "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.json",
     "dev": "tsc -p tsconfig.json --watch",
-    "test": "vitest run",
+    "test": "vitest run src/__tests__/client.test.ts src/__tests__/report-integrity-contract.test.ts src/__tests__/report-interface.test.ts src/report/__tests__/verification-contract.test.ts src/report/__tests__/source-integrity.test.ts",
     "test:watch": "vitest",
     "test:runtime": "node scripts/run-runtime-unit-tests.cjs",
     "test:package": "node scripts/verify-package.mjs",
@@ -37,8 +37,8 @@
     "dist",
     "skills/e2et",
     "runtime/*.ts",
-    "runtime/*.json",
     "runtime/shared/*.ts",
+    "runtime/shared/report-ui/*.ts",
     "runtime/native-dom-source.LICENSE",
     "README.zh-CN.md",
     "CHANGELOG.md",

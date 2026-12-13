@@ -228,5 +228,11 @@ npm ci
 npm run build
 node dist/cli.js commands --json
 npm run typecheck
+npx --no-install tsc -p tsconfig.runtime.json --noEmit
 npm test
 ```
+
+Default gates: `npm test` runs the 5 Source contract files, `npm run test:runtime` runs the 3 Runtime
+contract files, and `npm run test:package -- <tarball>` is the primary end-to-end gate (installed CLI,
+native reports and report UI verification). Directory responsibilities, the canonical `runtime/shared`
+source, report output paths and on-demand test commands are in [docs/architecture.md](docs/architecture.md).

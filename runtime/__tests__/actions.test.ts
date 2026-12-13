@@ -381,7 +381,7 @@ describe('actions', () => {
       },
     };
     const res = await executeAction(page, mockContext(), step, createValueContext(), new RequestTracker(), '/tmp', undefined, recordInput);
-    expect(page.getByRole.mock.calls.map(call => call[1].name)).toEqual(['字段A', '字段B', '字段A', '字段B已改名']);
+    expect(page.getByRole.mock.calls.map((call: unknown[]) => (call[1] as { name?: string }).name)).toEqual(['字段A', '字段B', '字段A', '字段B已改名']);
     expect(writes).toEqual(['input=A甲', 'input=B甲']);
     expect(res.outputValue).toBe(JSON.stringify({ '字段A': 'A甲', '字段B': 'B甲' }));
   });

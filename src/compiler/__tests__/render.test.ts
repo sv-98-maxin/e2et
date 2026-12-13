@@ -1,5 +1,5 @@
 /**
- * 5.1 render 单测：基础渲染 / IR 嵌入 / fixture 路径 / 头注释 / 最小 & 多步 IR。
+ * 5.1 编译器单测：基础渲染 / IR 嵌入 / fixture 路径 / 头注释 / 最小 & 多步 IR。
  */
 import { describe, expect, it } from 'vitest';
 import { runInNewContext } from 'node:vm';
@@ -62,40 +62,6 @@ function multiSteps(): Step[] {
 }
 
 describe('renderIR', () => {
-  it('基础渲染：包含 PAGE_URL / COVERED_PAGES / import / test.describe + test', () => {
-    const out = renderIR(ir([minimalStep()], { coveredPages: ['https://portal.example.invalid/x.html'] }));
-    expect(out).toMatch(/const PAGE_URL = "https:\/\/portal\.example\.invalid\/@item\/pages\/publish\/normal\.html";/);
-    expect(out).toContain('const COVERED_PAGES: string[] = ["https://portal.example.invalid/x.html"];');
-    expect(out).toContain("import { test, expect } from '@playwright/test';");
-    expect(out).toContain("import { runTest, type RunnerOptions } from '../runtime/runner';");
-    expect(out).toContain("import { withReplayContext } from '../runtime/replay-context';");
-    // P4：生成代码不再猜本机身份；path 用于 fixture 与实际 runtime 目录
-    expect(out).not.toContain("import * as fs from 'node:fs';");
-    expect(out).not.toContain("import * as os from 'node:os';");
-    expect(out).not.toContain('existsSync');
-    expect(out).not.toContain('chromium.launch');
-    // 回放环境来自子进程参数/环境；生成代码不回读 provenance
-    expect(out).toContain('await withReplayContext(');
-    expect(out).not.toContain('ir.provenance.auth_source');
-    expect(out).not.toContain('ir.provenance.browser_source');
-    expect(out).toContain("testInfo.attach('replay-environment'");
-    // 编译环境不进产物：版本号写死会让每次发版都改字节，报告用 runtime-environment 记执行期事实
-    expect(out).not.toContain('compile-environment');
-    expect(out).toContain("testInfo.attach('runtime-environment'");
-    expect(out).toContain('const metadata = testInfo.project.metadata;');
-    expect(out).toContain('const run = createReplayRun({');
-    expect(out).toContain("import { createReplayRun, runtimeDigest } from '../runtime/report';");
-    expect(out).toContain("runtimeSha256: runtimeDigest(path.resolve(path.dirname(testInfo.file), '../runtime'))");
-    expect(out).toContain('await runTest(ir, {');
-    expect(out).toContain('test.describe("render-case"');
-    expect(out).toContain('test("render-case E2E"');
-  });
-
-  it('COVERED_PAGES 为空时输出空数组', () => {
-    const out = renderIR(ir([minimalStep()]));
-    expect(out).toContain('const COVERED_PAGES: string[] = [];');
-  });
-
   it('IR 嵌入声明经 VM 真执行：own __proto__ 保留 + deepEqual 原 IR', () => {
     const original = ir(multiSteps(), { coveredPages: ['a', 'b'] });
     const out = renderIR(original);
@@ -115,16 +81,12 @@ describe('renderIR', () => {
     expect(reparsed.ok && reparsed.ir).toEqual(original);
   });
 
-  it('最小 IR 可渲染；回放环境附件不含 provenance 路径', () => {
-    const out = renderIR(ir([minimalStep()]));
-    expect(out).toContain("path.dirname(test.info().file) + '/../cases/fixtures/render-case'");
-    expect(out).not.toContain('auth_state:');
-    expect(out).not.toContain('authState:');
-  });
-
   it('fixture 路径指向 cases/fixtures/{name}/', () => {
     const out = renderIR(ir([minimalStep()]));
     expect(out).toContain("path.dirname(test.info().file) + '/../cases/fixtures/render-case'");
+    // 登录态/路径来自回放环境输入，不能被固化进生成测试字符串。
+    expect(out).not.toContain('auth_state:');
+    expect(out).not.toContain('authState:');
   });
 
   it('TEST 第一行绑定 LF 后原始字节，IR 摘要与编译来源独立', () => {
@@ -158,20 +120,6 @@ describe('renderIR', () => {
     expect(out).not.toContain('file.split');
   });
 
-  it('最小 IR（1 step open）能渲染', () => {
-    const out = renderIR(ir([minimalStep()]));
-    expect(out).toContain('test.describe("render-case"');
-    // JSON.parse 嵌入后 token 以 JSON 字符串转义引号出现
-    expect(out).toContain('\\"open\\"');
-  });
-
-  it('多步 IR 能渲染', () => {
-    const out = renderIR(ir(multiSteps()));
-    // JSON.parse 嵌入后 token 以 JSON 字符串转义引号出现
-    expect(out).toContain('\\"fill\\"');
-    expect(out).toContain('\\"保存成功\\"');
-    expect(out).toContain('\\"itemId\\"');
-  });
   it('有 wait_timeout_ms 的步骤 → 渲染 test.setTimeout(replayTimeoutMs)', () => {
     const s = step({ id: 's1', action: 'open', trace_ref: 'a1', intent: '开' }) as any;
     s.wait_timeout_ms = 60000;

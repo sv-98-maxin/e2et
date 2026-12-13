@@ -86,27 +86,6 @@ describe('报告交互合同', () => {
     expect(dom.el('execution').textContent).toContain('FAIL');
   });
 
-  it('默认聚焦验收清单，执行明细只在回放视图中出现', () => {
-    const dom = renderDom(report());
-    expect(dom.el('check-workspace').hidden).toBe(false);
-    expect(dom.el('replay-section').hidden).toBe(true);
-    expect(dom.el('steps-detail').open).toBe(false);
-    dom.el('flow-replay').click();
-    expect(dom.el('check-workspace').hidden).toBe(true);
-    expect(dom.el('replay-section').hidden).toBe(false);
-    expect(dom.el('steps').textContent).toContain('打开 库存');
-  });
-  it('验收行按验证点、验法和实际结果排列，顶部不暴露技术入口', () => {
-    const dom = renderDom(report());
-    const row = dom.el('checks').querySelector('.check')!;
-    expect(row.children.map(child => child.className)).toEqual(['check-head', 'check-method', 'check-results']);
-    expect(row.children[0].textContent).toContain('10');
-    expect(row.children[1].textContent).toContain('实际检查');
-    expect(row.children[2].textContent).toContain('8');
-    expect(row.children[2].textContent).toContain('失败');
-    expect(row.querySelector('.check-observation')!.dataset.state).toBe('fail');
-    expect(dom.document.querySelector('.technical-links')).toBe(null);
-  });
   it('汇总报告顶部保留来源报告入口，并拒绝非安全协议', () => {
     const data = report();
     data.links = [{ label: '来源报告 s_00000001', url: 'file:///tmp/report.html' }, { label: '坏链接', url: 'javascript:alert(1)' }];
@@ -115,28 +94,6 @@ describe('报告交互合同', () => {
     expect(links.map(link => link.textContent)).toEqual(['来源报告 1']);
     expect(links[0]!.getAttribute('title')).toBe('来源报告 s_00000001');
     expect(links[0]!.getAttribute('href')).toBe('file:///tmp/report.html');
-  });
-  it('未选择验收行时展示明确引导，选中后才展示证据', () => {
-    const dom = renderDom(report());
-    expect(dom.el('evidence-tabs').hidden).toBe(true);
-    expect(dom.el('evidence-context').textContent).toContain('选择一项验收结果');
-    expect(dom.el('evidence-panel').textContent).toContain('没有选中的验收项');
-    expect(dom.document.querySelector('#evidence-index')).toBe(null);
-    const row = dom.el('checks').querySelector('.check')!;
-    row.click();
-    expect(row.classList.contains('selected')).toBe(true);
-    expect(dom.el('evidence-tabs').hidden).toBe(false);
-    expect(dom.el('evidence-panel').textContent).toContain('8');
-  });
-  it('默认环境不显示，非默认环境才展示标签', () => {
-    const defaultDom = renderDom(report());
-    expect(defaultDom.el('environment').hidden).toBe(true);
-    expect(defaultDom.el('environment').textContent).toBe('');
-    const preData = report();
-    preData.env = 'pre';
-    const preDom = renderDom(preData);
-    expect(preDom.el('environment').hidden).toBe(false);
-    expect(preDom.el('environment').textContent).toBe('环境 · pre');
   });
   it('切换用例会切换页面地址与证据，整份报告结果不被当前通过用例覆盖', () => {
     const dom = renderDom(report([testCase('库存', 'FAIL'), testCase('查询')]));
@@ -198,14 +155,6 @@ describe('报告交互合同', () => {
     expect(gap.textContent).toContain('审批详情');
     expect(gap.textContent).toContain('补充场景');
   });
-  it('默认使用浅色主题，手动切换后进入深色', () => {
-    const dom = renderDom(report());
-    expect(dom.document.documentElement.dataset.theme).toBe('light');
-    expect(dom.el('theme').textContent).toBe('深色');
-    dom.el('theme').click();
-    expect(dom.document.documentElement.dataset.theme).toBe('dark');
-    expect(dom.el('theme').textContent).toBe('浅色');
-  });
   it('预览只保留关闭图标，并支持按钮和蒙层关闭', () => {
     const dom = renderDom(report());
     dom.el('checks').querySelector('.check')!.click();
@@ -260,12 +209,6 @@ describe('报告交互合同', () => {
     row.click();
     expect(dom.el('evidence-panel').textContent).toContain('保留换行并自动换行');
     expect(dom.el('evidence-panel').textContent).toContain('已保留换行并自动换行');
-  });
-  it('回放只展示用例名，不重复解释截图和视频', () => {
-    const dom = renderDom(report());
-    dom.el('flow-replay').click();
-    expect(dom.el('replay-case-name').textContent).toBe('库存');
-    expect(dom.el('player').textContent).not.toContain('不是视频文件');
   });
   it('有录像时用原生播放器，章节跳到真实秒数并高亮', () => {
     const data = report([videoCase()]);

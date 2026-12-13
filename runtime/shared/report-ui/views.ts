@@ -1,4 +1,5 @@
-import { reportApiRelations, reportCheckContextProjection, reportEntriesProjection, reportImageRelations } from './report-client-checks.js';
+import { reportApiRelations, reportCheckContextProjection, reportEntriesProjection, reportImageRelations } from './checks.js';
+import { reportStepEventProjection } from './projection.js';
 
 /** 视图片段不能单独执行；依赖 core，按 core → views → diagnoses → evidence → actions 在同一 IIFE 中拼接。 */
 export const reportClientViews = String.raw`
@@ -162,8 +163,7 @@ export const reportClientViews = String.raw`
     const actual = assertionActual(event), summary = actual.present ? actualSummary(event) : undefined;
     humanFact(list, label, summary ?? actual.value, actual.present, actual.empty, undefined, summary === undefined);
   }
-  function stepEvents(scope) { return scope.events.filter(event => event.type !== 'assert'); }
-  function stepChecks(scope, actionId) { return scope.events.filter(event => event.type === 'assert' && event.actionId === actionId); }
+` + reportStepEventProjection.slice(1) + String.raw`
   let checkRows = [];
   let selectedEvidence;
 ` + reportCheckContextProjection.slice(1) + String.raw`

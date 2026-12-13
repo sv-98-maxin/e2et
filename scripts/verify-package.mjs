@@ -9,6 +9,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { inflateSync } from 'node:zlib';
+import { verifyReportUi } from './verify-report-ui.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const expectedPackage = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
@@ -383,7 +384,7 @@ function acceptanceContract(reportCase, document = acceptanceDocument) {
     assert(!event.error);
   }
 }
-function nativeReport(runDir, paths, expectedStatus, earlyError) {
+function nativeReport(runDir, paths, expectedStatus, earlyError, expectedEnv = 'default') {
   const jsonFile = paths.json;
   assert.equal(path.dirname(jsonFile), runDir);
   const raw = readJson(jsonFile);
@@ -435,7 +436,7 @@ function nativeReport(runDir, paths, expectedStatus, earlyError) {
   assert.equal(runtime.runtimeSha256, receipt.installed.runtime_digest);
   assert.equal(runtime.authSource, 'imported');
   assert.equal(runtime.browserSource, 'managed');
-  assert.equal(runtime.env, 'default');
+  assert.equal(runtime.env, expectedEnv, 'Replay run environment changed');
   assert.equal(report.sessionId, runtime.id);
   assert.notEqual(report.sessionId, ir.provenance.session_id);
   assert.equal(report.cases[0].run.cliSha256, runtime.cliSha256);
@@ -576,7 +577,7 @@ function intactCase() {
   if (savedManifest) assert.deepEqual(manifest(caseRoot), savedManifest, 'Saved IR/test/fixtures changed');
   else assert(!fs.existsSync(caseRoot), 'Failed save created a case');
 }
-async function rejected(label, args, options, output, stateError, expectedDelta = 0) {
+async function rejected(label, args, options, output, stateError, expectedDelta = 0, expectedEnv = 'default') {
   const before = await observations();
   const runs = entries(output);
   const result = await invoke(label, [...args, '--output', output], options);
@@ -594,7 +595,7 @@ async function rejected(label, args, options, output, stateError, expectedDelta 
     for (const file of Object.values(files)) assert(fs.statSync(file).isFile(), 'Failure evidence contains a non-file');
     assert.equal(fileSha(files.ir), irSha);
     if (savedManifest) assert.equal(fileSha(files.test_ts), savedManifest[path.join('__tests__', `${caseName}.test.ts`)]);
-    nativeReport(runDir, files, 'failed', stateError);
+    nativeReport(runDir, files, 'failed', stateError, expectedEnv);
   }
   await delta(before, expectedDelta);
   intactCase();
@@ -1248,12 +1249,133 @@ async function main() {
   assert.deepEqual(await negativeMode.json(), { negative: true, category_noop: false });
   const forceFailureBefore = manifest(caseRoot);
   const negativeOutput = path.join(workRoot, 'workspace', 'verify', `${caseName}-negative`);
-  await rejected('case-negative', ['case', 'run', caseName, ...auth], { code: 1, error: 'TEST_FAILED' }, negativeOutput, undefined, 1);
+  const negativeReplay = await rejected('case-negative', ['case', 'run', caseName, ...auth], { code: 1, error: 'TEST_FAILED' }, negativeOutput, undefined, 1);
+  const preReplay = await rejected('case-negative-pre', ['case', 'run', caseName, ...auth], { code: 1, error: 'TEST_FAILED', env: { TEST_ENV: 'pre' } }, path.join(workRoot, 'workspace', 'verify', `${caseName}-negative-pre`), undefined, 1, 'pre');
+  for (const [label, result] of [['replay-fail', negativeReplay], ['pre-fail', preReplay]]) {
+    const evidence = result.error.evidence;
+    assert.equal(fs.existsSync(evidence.html), true, `${label} report html missing`);
+    assert(fs.existsSync(evidence.facts_json), true, `${label} report facts missing`);
+    receipt[label] = { run_dir: path.dirname(evidence.json), html: evidence.html, facts_json: evidence.facts_json,
+      html_sha256: fileSha(evidence.html), facts_sha256: fileSha(evidence.facts_json) };
+  }
   await rejected('save-force-failure', ['verify', irFile, '--save', ...auth, '--force'], { code: 1, error: 'TEST_FAILED' },
     path.join(workRoot, 'workspace', 'verify', `${caseName}-force-failure`), undefined, 1);
   assert.deepEqual(manifest(caseRoot), forceFailureBefore, 'Failed forced save changed old bytes');
   receipt.save_force_failure = { before: forceFailureBefore, after: manifest(caseRoot) };
   intactCase();
+
+  // —— 真实比较失败回放：只读接口场景独立录制（正模式）→ IR → 负模式 verify（default / pre）——
+  // 原主链路 IR 与用例库不动；新场景只读 GET /api/test，用 data.numStr 的 42/99 产生真实比较失败。
+  const apiAcceptanceFile = path.join(artifacts, 'api-acceptance.json');
+  const apiAcceptance = { schemaVersion: 1, scenarios: [{
+    id: 'api-read', goal: '夹具只读接口返回本次正模式字段', trigger: { kind: 'ui', action: 'click' },
+    source: { kind: 'contract', text: 'loopback 只读接口契约' }, preconditions: ['新页面接口状态未加载'],
+    checks: [
+      { id: 'api-loaded', role: 'ui', title: '点击加载后状态为已加载', method: '点击加载API按钮后读取接口状态文本。', expectation: '接口状态显示 已加载' },
+      { id: 'api-numstr', role: 'support', title: '接口 numStr 原字段', method: '断言 /api/test 响应 data.numStr 等于 42。', expectation: 'data.numStr 为字符串 42' },
+    ],
+  }] };
+  fs.writeFileSync(apiAcceptanceFile, JSON.stringify(apiAcceptance, null, 2), { mode: 0o600, flag: 'wx' });
+  const positiveMode = await fetch(`${origin}/fixture-mode`, { method: 'POST', body: '{"negative":false,"category_noop":false}' });
+  assert.deepEqual(await positiveMode.json(), { negative: false, category_noop: false });
+  const apiSid = (await invoke('api-source-start', ['session', 'start', '--auth', 'imported', '--browser', 'managed', '--acceptance', apiAcceptanceFile])).session_id;
+  sessions.add(apiSid);
+  await invoke('api-source-open', ['page', 'open', '-s', apiSid, `${origin}/`, '--intent', '打开只读接口夹具', '--group', 'api-read']);
+  await invoke('api-source-click', ['page', 'click', '-s', apiSid, 'css=#fetch-api-btn', '--wait-api', '/api/test', '--intent', '点击加载接口', '--group', 'api-read']);
+  await invoke('api-source-text', ['assert', 'text', '-s', apiSid, '已加载', '--within', 'css=#api-status', '--group', 'api-read', '--check-id', 'api-loaded']);
+  const apiShot = await invoke('api-source-screenshot', ['page', 'screenshot', '-s', apiSid, '--intent', '接口状态检查后截图', '--group', 'api-read']);
+  await invoke('api-source-api', ['assert', 'api', '-s', apiSid, '/api/test', '--expect', 'data.numStr == "42"', '--group', 'api-read', '--check-id', 'api-numstr']);
+  assert.equal((await invoke('api-source-stop', ['session', 'stop', '-s', apiSid])).result, 'pass');
+  sessions.delete(apiSid);
+  const apiReport = await invoke('api-source-report', ['report', '-s', apiSid, '--title', '只读接口原字段验收', '--summary', '正模式点击加载接口，只读断言 data.numStr 原字段。']);
+  assert.equal(apiReport.conclusion, 'PASS');
+  const apiFacts = readJson(apiReport.json);
+  assert.equal(apiFacts.cases[0].acceptanceCoverage.result, 'PASS');
+  assert.equal(apiFacts.cases[0].acceptanceCoverage.bound, 2);
+  assert.equal(apiFacts.cases[0].verification.ui.passed, 1);
+  assert.equal(apiFacts.cases[0].verification.support.passed, 1);
+  const apiBuilt = await invoke('api-ir-build', ['ir', 'build', '-s', apiSid, '--name', `${caseName}-api`]);
+  assert.deepEqual(apiBuilt.unmapped_actions, []);
+  assert.deepEqual(apiBuilt.dropped_steps, []);
+  const apiIrFile = apiBuilt.ir_path;
+  const apiIrSha = fileSha(apiIrFile);
+  const apiChecked = await invoke('api-ir-check', ['ir', 'check', apiIrFile, '--trace', apiSid]);
+  assert.equal(apiChecked.passed, true);
+  assert.deepEqual(apiChecked.failures, []);
+  assert.deepEqual(apiChecked.skipped, []);
+  const apiAuth = ['--auth', 'imported', '--browser', 'managed', '--auth-state', state, '--acceptance', apiAcceptanceFile];
+  const comparisonRun = async (label, output, expectedEnv, childEnv) => {
+    const before = await observations();
+    const result = await invoke(label, ['verify', apiIrFile, ...apiAuth, '--output', output], {
+      code: 1, error: 'TEST_FAILED', ...(childEnv ? { env: childEnv } : {}),
+    });
+    const evidence = result.error.evidence;
+    const runDir = path.dirname(evidence.json);
+    assert(runDir.startsWith(path.join(workRoot, 'workspace', 'verify') + path.sep), `${label}: unexpected run dir`);
+    const playwright = readJson(evidence.json);
+    const tests = realTests(playwright.suites);
+    assert.equal(tests.length, 1, `${label}: expected one real test`);
+    assert.equal(tests[0].results.at(-1).status, 'failed');
+    assert.equal(playwright.stats.skipped, 0);
+    assert.equal(playwright.stats.flaky, 0);
+    const runReceipt = readJson(evidence.run_receipt);
+    assert.equal(runReceipt.mode, 'replay');
+    assert.equal(runReceipt.env, expectedEnv);
+    assert.equal(runReceipt.cliSha256, receipt.installed.cli_sha256);
+    assert.equal(runReceipt.runtimeSha256, receipt.installed.runtime_digest);
+    assert(fs.statSync(evidence.html).size > 0);
+    assert(fs.statSync(evidence.playwright_html).isFile());
+    const facts = readJson(evidence.facts_json);
+    assert.equal(facts.result, 'FAIL');
+    assert.equal(facts.env, expectedEnv);
+    assert.equal(facts.cases[0].run.mode, 'replay');
+    const coverage = facts.cases[0].acceptanceCoverage;
+    assert.equal(coverage.scenarios[0].checks.find(item => item.id === 'api-loaded').status, 'pass');
+    assert.equal(coverage.scenarios[0].checks.find(item => item.id === 'api-numstr').status, 'fail');
+    const failure = facts.cases[0].events.find(event => event.type === 'assert' && event.status === 'fail');
+    assert(failure, `${label}: no failed assert`);
+    assert.equal(failure.executed, true, `${label}: failed assert not executed`);
+    assert.equal(failure.actualStatus, 'present', `${label}: failed assert actual not present`);
+    assert.equal(failure.resolvedExpected, '42');
+    assert.equal(failure.actual, '99');
+    // 只读接口回放不产生 beta 点击事件；已有观察记录不得变化。
+    await delta(before, 0);
+    return { evidence, facts, failure };
+  };
+  const negativeComparisonMode = await fetch(`${origin}/fixture-mode`, { method: 'POST', body: '{"negative":true,"category_noop":false}' });
+  assert.deepEqual(await negativeComparisonMode.json(), { negative: true, category_noop: false });
+  const comparisonDefault = await comparisonRun('api-verify-default', path.join(workRoot, 'workspace', 'verify', `${caseName}-api-default`), 'default');
+  const comparisonPre = await comparisonRun('api-verify-pre', path.join(workRoot, 'workspace', 'verify', `${caseName}-api-pre`), 'pre', { TEST_ENV: 'pre' });
+  const restoredComparisonMode = await fetch(`${origin}/fixture-mode`, { method: 'POST', body: '{"negative":false,"category_noop":false}' });
+  assert.deepEqual(await restoredComparisonMode.json(), { negative: false, category_noop: false });
+  receipt.api_comparison = {
+    acceptance: apiAcceptanceFile, acceptance_sha256: fileSha(apiAcceptanceFile),
+    source: { session_id: apiSid, report: apiReport, screenshot: apiShot.path, coverage: apiFacts.cases[0].acceptanceCoverage },
+    ir: { path: apiIrFile, sha256: apiIrSha, steps: apiFacts.cases[0].steps.length, kept_steps: apiBuilt.kept_steps, dropped_steps: apiBuilt.dropped_steps, unmapped_actions: apiBuilt.unmapped_actions, check: { passed: apiChecked.passed, failures: apiChecked.failures, skipped: apiChecked.skipped } },
+    default: { run_dir: path.dirname(comparisonDefault.evidence.json), html: comparisonDefault.evidence.html, facts_json: comparisonDefault.evidence.facts_json, env: 'default' },
+    pre: { run_dir: path.dirname(comparisonPre.evidence.json), html: comparisonPre.evidence.html, facts_json: comparisonPre.evidence.facts_json, env: 'pre' },
+    failure: { check_id: 'api-numstr', event_id: comparisonDefault.failure.id, resolved_expected: comparisonDefault.failure.resolvedExpected, actual: comparisonDefault.failure.actual,
+      executed: comparisonDefault.failure.executed, actual_status: comparisonDefault.failure.actualStatus,
+      pre_event_id: comparisonPre.failure.id, pre_resolved_expected: comparisonPre.failure.resolvedExpected, pre_actual: comparisonPre.failure.actual },
+  };
+
+  // 报告 UI 验收复用本次 Source / Replay / merge 产物，必须在 finally 清理安装前缀前执行。
+  receipt.report_ui = await verifyReportUi({
+    invoke, workRoot, artifacts, fileSha, readJson,
+    forgetSession: session => sessions.delete(session),
+    products: {
+      sourcePass: { html: sourceReport.html, json: sourceReport.json },
+      sourceFieldValue: fill.saved.value,
+      sourceCaseName: report.cases[0].name,
+      sourceUiCheckId: acceptanceDocument.scenarios.flatMap(item => item.checks).find(item => item.role === 'ui').id,
+      replayFail: { html: negativeReplay.error.evidence.html, factsJson: negativeReplay.error.evidence.facts_json },
+      comparisonFail: { html: comparisonDefault.evidence.html, factsJson: comparisonDefault.evidence.facts_json, runDir: path.dirname(comparisonDefault.evidence.json) },
+      comparisonPre: { html: comparisonPre.evidence.html, factsJson: comparisonPre.evidence.facts_json, runDir: path.dirname(comparisonPre.evidence.json) },
+      merge: { html: merged.html, json: merged.json },
+      blocked: { html: blockedReport.html, json: blockedReport.json },
+      annotateInput: { html: falseReport.html, json: falseReport.json },
+    },
+  });
   assert(replayNames.size >= 2 && replayOptions.size >= 2, 'Missing independent dynamic replays');
   receipt.status = 'passed';
 }

@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import { dispatch as rawDispatch } from '../cli/router.js';
 import type { RouterDeps } from '../cli/context.js';
 import * as packageVersion from '../package-version.js';
-import { irDigest, renderIR, testDigest } from '../render/render.js';
+import { irDigest, renderIR, testDigest } from '../compiler/render.js';
 import { type IRv2, type Step } from '../ir/schema.js';
 import { loadStaticCase } from '../cases/snapshot.js';
 import * as snapshotModule from '../cases/snapshot.js';

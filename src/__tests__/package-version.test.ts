@@ -81,7 +81,7 @@ describe('packageRoot / packageAsset', () => {
   // 正式 runtime 资产必须从包根定位，不随 tsc / bundle 产物层级漂移。
   it('包内资源路径指向真实存在的文件', () => {
     expect(fs.existsSync(packageAsset('runtime', 'runner.ts'))).toBe(true);
-    expect(fs.existsSync(packageAsset('runtime', 'playwright.config.ts'))).toBe(true);
+    expect(fs.existsSync(packageAsset('runtime', 'shared', 'report-render.ts'))).toBe(true);
     expect(packageAsset('dist', 'cli.js').endsWith(path.join('dist', 'cli.js'))).toBe(true);
   });
 

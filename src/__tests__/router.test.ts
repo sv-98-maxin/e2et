@@ -130,6 +130,19 @@ describe('router 信封与退出码', () => {
     expect(await dispatch(['commands', '--json'], full.deps)).toBe(0);
     const all = envelope(full.stdout).data.commands as CommandDef[];
     expect(all).toHaveLength(61);
+    const names = all.map((command) => command.subcommand ? `${command.name} ${command.subcommand}` : command.name);
+    // 发现合同：保留组/子命令名单与 browser enum，不存在的命令不得出现。
+    for (const name of ['commands', 'setup', 'doctor', 'session start', 'session stop', 'session list', 'page open', 'page state',
+      'case list', 'case run', 'verify', 'assert visibility']) expect(names).toContain(name);
+    for (const retired of ['auth fetch', 'render', 'land', 'source fetch', 'ci run', 'resolve-url',
+      'page type', 'page choose', 'assert visible', 'assert absent', 'assert toast']) expect(names).not.toContain(retired);
+    expect(names.some((name) => name.includes('__daemon'))).toBe(false);
+    expect(all.find((command) => command.name === 'session' && command.subcommand === 'start')?.args.find((arg) => arg.name === '--browser')?.enum)
+      .toEqual(['auto', 'existing', 'chrome', 'managed']);
+    const textAssert = all.find((command) => command.name === 'assert' && command.subcommand === 'text');
+    expect(textAssert?.args.find((arg) => arg.name === 'contains')?.required).toBe(false);
+    expect(textAssert?.args.some((arg) => arg.name === '--value-ref')).toBe(true);
+    expect(textAssert?.args.some((arg) => arg.name === '--value-from-action')).toBe(true);
 
     const group = capture();
     expect(await dispatch(['commands', 'page', '--json'], group.deps)).toBe(0);
@@ -158,41 +171,6 @@ describe('router 信封与退出码', () => {
     expect(cliHelp()).toContain('--clicks 1|2');
     expect(cliHelp()).not.toContain('double-click');
     expect(cliHelp()).not.toContain('page date');
-  });
-
-  it('commands --json → 退出码 0，输出全部命令定义', async () => {
-    const c = capture();
-    const code = await dispatch(['commands', '--json'], c.deps);
-    expect(code).toBe(0);
-    const env = envelope(c.stdout);
-    expect(env.ok).toBe(true);
-    const cmds = env.data.commands as ReturnType<typeof commandDefinitions>;
-    const names = cmds.map((c) => c.subcommand ? `${c.name} ${c.subcommand}` : c.name);
-    expect(names).toContain('commands');
-    expect(names).toContain('session start');
-    expect(cmds.find((cmd) => cmd.name === 'session' && cmd.subcommand === 'start')?.args.find((arg) => arg.name === '--browser')?.enum).toEqual(['auto', 'existing', 'chrome', 'managed']);
-    expect(names).toContain('session stop');
-    expect(names).toContain('session list');
-    expect(names).toContain('page open');
-    expect(names).toContain('page state');
-    expect(names).toContain('setup');
-    expect(names).not.toContain('auth fetch');
-    expect(names).toContain('doctor');
-    expect(names).toContain('case list');
-    expect(names).toContain('case run');
-    expect(names).not.toContain('render');
-    expect(names).toContain('verify');
-    expect(names).not.toContain('land');
-    expect(names).toContain('assert visibility');
-    for (const retired of ['page type', 'page choose', 'assert visible', 'assert absent', 'assert toast', 'render']) expect(names).not.toContain(retired);
-    expect(names).not.toContain('resolve-url');
-    expect(names).not.toContain('source fetch');
-    expect(names).not.toContain('ci run');
-    const textAssert = cmds.find((cmd) => cmd.name === 'assert' && cmd.subcommand === 'text');
-    expect(textAssert?.args.find((arg) => arg.name === 'contains')?.required).toBe(false);
-    expect(textAssert?.args.some((arg) => arg.name === '--value-ref')).toBe(true);
-    expect(textAssert?.args.some((arg) => arg.name === '--value-from-action')).toBe(true);
-    expect(names.some((n) => n.includes('__daemon'))).toBe(false);
   });
 
   it('commands 不带 --json → 退出码 2', async () => {
@@ -483,6 +461,26 @@ describe('--wait-timeout-ms 发现与 CLI 边界', () => {
     const code = await dispatch(['page', 'click', '-s', 's_x', '[0]', '--intent', 'x', '--wait-timeout-ms', '1000'], c.deps);
     expect(code).toBe(2);
     expect(envelope(c.stdout).error?.message).toContain('wait');
+  });
+  it('显式 40000 预算原样交给 daemon，不被归一成默认值', async () => {
+    const c = capture();
+    const id = generateSessionId();
+    const socket = resolveSocketPath(id, ENV);
+    writeMeta({ id, pid: process.pid, socket, started_at: Date.now(), env: 'pre' }, ENV);
+    let request: DaemonRequest | undefined;
+    const server = net.createServer((connection) => {
+      connection.on('data', (bytes) => {
+        request = JSON.parse(bytes.toString()) as DaemonRequest;
+        connection.write(encodeLine({ id: request.id, ok: true, data: {} }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(socket, resolve));
+    try {
+      expect(await dispatch(['page', 'click', '-s', id, 'css=#x', '--intent', '点', '--wait-api', '/api/late', '--wait-timeout-ms', '40000'], c.deps)).toBe(0);
+      expect(request?.params).toMatchObject({ wait_timeout_ms: 40_000, wait_api: '/api/late' });
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
   it('switch-tab 不接受 --wait-timeout-ms（未知参数 → USAGE）', async () => {
     const c = capture();
@@ -897,64 +895,4 @@ describe('resolve-url 命令已迁出', () => {
   });
 });
 
-// note13：长时序 wait-start 续命证明（真实 router + unix socket，隔离 meta，本进程 pid）
-describe('wait-start 长时序续命', () => {
-  function startDelayedServer(socket: string, preWaitMs: number, budgetMs: number, respAfterMs: number, captureReq?: (r: DaemonRequest) => void): net.Server {
-    const server = net.createServer((conn) => {
-      conn.on('data', (bytes) => {
-        const req = JSON.parse(bytes.toString()) as DaemonRequest;
-        if (captureReq) captureReq(req);
-        // preWait 后发 wait_deadline_ms（未来 budgetMs），再 respAfter 后回响应
-        setTimeout(() => {
-          conn.write(encodeLine({ id: req.id, wait_deadline_ms: Date.now() + budgetMs } as any));
-          setTimeout(() => {
-            conn.write(encodeLine({ id: req.id, ok: true, data: { survived: true, kind: req.method } }));
-          }, respAfterMs);
-        }, preWaitMs);
-      });
-    });
-    server.listen(socket);
-    return server;
-  }
-
-  it('默认显式预算：preWait 55s + 响应 10s 后成功（超过 60s 初始传输允许）', async () => {
-    const c = capture();
-    const id = generateSessionId();
-    const socket = resolveSocketPath(id, c.deps.env as NodeJS.ProcessEnv);
-    writeMeta({ id, pid: process.pid, socket, started_at: Date.now(), env: 'pre' }, c.deps.env as NodeJS.ProcessEnv);
-    const server = startDelayedServer(socket, 55_000, 30_000, 10_000);
-    await new Promise<void>((r) => server.once('listening', () => r()));
-    const t0 = Date.now();
-    try {
-      const code = await dispatch(['page', 'click', '-s', id, 'css=#x', '--intent', '点', '--wait-api', '/api/late'], c.deps);
-      const elapsed = Date.now() - t0;
-      expect(code).toBe(0);
-      expect(elapsed).toBeGreaterThan(60_000);
-      expect(elapsed).toBeLessThan(85_000);
-      expect(envelope(c.stdout).data?.survived).toBe(true);
-    } finally {
-      await new Promise<void>((r) => server.close(() => r()));
-    }
-  }, 100_000);
-
-  it('自定义 40000 预算：preWait 55s + 响应 25s 后成功，且 params.wait_timeout_ms 归一为 40000', async () => {
-    const c = capture();
-    const id = generateSessionId();
-    const socket = resolveSocketPath(id, c.deps.env as NodeJS.ProcessEnv);
-    writeMeta({ id, pid: process.pid, socket, started_at: Date.now(), env: 'pre' }, c.deps.env as NodeJS.ProcessEnv);
-    let captured: DaemonRequest | undefined;
-    const server = startDelayedServer(socket, 55_000, 40_000, 25_000, (r) => { captured = r; });
-    await new Promise<void>((r) => server.once('listening', () => r()));
-    const t0 = Date.now();
-    try {
-      const code = await dispatch(['page', 'click', '-s', id, 'css=#x', '--intent', '点', '--wait-api', '/api/late', '--wait-timeout-ms', '40000'], c.deps);
-      const elapsed = Date.now() - t0;
-      expect(code).toBe(0);
-      expect(elapsed).toBeGreaterThan(70_000);
-      expect(elapsed).toBeLessThan(100_000);
-      expect(captured?.params?.wait_timeout_ms).toBe(40000);
-    } finally {
-      await new Promise<void>((r) => server.close(() => r()));
-    }
-  }, 115_000);
-});
+// 长时序续命改到 client.test.ts 的虚拟时间反例；router 层只保留预算原样透传。

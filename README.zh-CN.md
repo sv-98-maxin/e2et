@@ -247,5 +247,10 @@ npm ci
 npm run build
 node dist/cli.js commands --json
 npm run typecheck
+npx --no-install tsc -p tsconfig.runtime.json --noEmit
 npm test
 ```
+
+默认门禁：`npm test` 只跑 5 个 Source 合同文件，`npm run test:runtime` 只跑 3 个 Runtime 合同文件；
+主门禁是用安装包跑端到端的 `npm run test:package -- <tarball>`（安装后 CLI、原生报告与报告 UI 验收）。
+目录职责、`runtime/shared` 规范源、报告产物路径和按需单测命令见 [docs/architecture.md](docs/architecture.md)。

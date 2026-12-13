@@ -467,6 +467,9 @@ describe('doctor auth 输出形态', () => {
     const c = capture();
     expect(await dispatch(['doctor'], c.deps)).toBe(3);
     const d = envelope(c.stdout);
+    // 旧 doctor 反例合并：无可用登录态必须给 ENV_UNAVAILABLE，不能降级成 warning。
+    expect(d.ok).toBe(false);
+    expect(d.error?.code).toBe('ENV_UNAVAILABLE');
     expect(d.checks.find((check: any) => check.name === 'auth').status).toBe('fail');
     expect(d.auth.sources).toHaveLength(2);
     expect(d.auth.sources[0].source).toBe('profile');

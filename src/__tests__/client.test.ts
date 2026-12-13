@@ -5,7 +5,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { DaemonClient, DaemonClientError } from '../daemon/client.js';
 import { encodeLine, type DaemonResponse } from '../daemon/protocol.js';
-import { MAX_WAIT_TIMEOUT_MS } from '../wait-timeout.js';
+import { DEFAULT_REQUEST_TIMEOUT_MS, DEFAULT_WAIT_TIMEOUT_MS, MAX_WAIT_TIMEOUT_MS } from '../wait-timeout.js';
 
 function tmpSocket(): string {
   return path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'cl-')), 's.sock');
@@ -133,6 +133,48 @@ describe('DaemonClient wait-start 续命', () => {
     expect(await pending).toBeInstanceOf(DaemonClientError);
     expect(await pending).toMatchObject({ code: 'REQUEST_TIMEOUT', message: expect.stringContaining('执行结果未知'), hint: expect.stringContaining('禁止自动重试') });
     expect(await cancelReceived).toEqual({ id: 1, cancel: true });
+    client.close();
+  }, 5000);
+
+  // 长时序反例：默认真实 65s、自定义 40000 真实 80s 的等待改成虚拟时间；
+  // 真实 socket 通知必须被解析（barrier 回显）后才推进虚拟时钟。
+  it.each([
+    { name: '默认 30s 预算', budgetMs: DEFAULT_WAIT_TIMEOUT_MS, responseWaitMs: 10_000 },
+    { name: '自定义 40000 预算', budgetMs: 40_000, responseWaitMs: 25_000 },
+  ])('$name：55s 后才到 wait_deadline_ms，响应再晚也不按初始传输超时', async ({ budgetMs, responseWaitMs }) => {
+    const sock = tmpSocket();
+    sockets.push(sock);
+    let writeLine!: (s: string) => void;
+    let received!: () => void;
+    const requestReceived = new Promise<void>((r) => { received = r; });
+    const server = startServer(sock, (line, write) => {
+      const msg = JSON.parse(line);
+      if (msg.method === 'barrier') { write(encodeLine({ id: msg.id, ok: true, data: null })); return; }
+      writeLine = write;
+      received();
+    });
+    servers.push(server);
+    await new Promise<void>((r) => server.once('listening', () => r()));
+    const client = await DaemonClient.connect(sock, { connectTimeoutMs: 2000 });
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    const t0 = Date.now();
+    const initialTimeoutMs = budgetMs + DEFAULT_REQUEST_TIMEOUT_MS;
+    let settled = false;
+    const pending = client.request('page.click', { wait_timeout_ms: budgetMs }, { requestTimeoutMs: initialTimeoutMs })
+      .then((data) => { settled = true; return data; }, (error) => { settled = true; throw error; });
+    await requestReceived;
+    // 初始传输允许量 60s 之内先推进 55s：daemon 还没发 wait_deadline_ms。
+    await vi.advanceTimersByTimeAsync(55_000);
+    expect(settled).toBe(false);
+    writeLine(encodeLine({ id: 1, wait_deadline_ms: Date.now() + budgetMs }));
+    await client.request('barrier');
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(responseWaitMs);
+    expect(settled).toBe(false);
+    expect(Date.now() - t0).toBeGreaterThan(60_000);
+    writeLine(encodeLine({ id: 1, ok: true, data: { survived: true } }));
+    await expect(pending).resolves.toEqual({ survived: true });
+    expect(settled).toBe(true);
     client.close();
   }, 5000);
 

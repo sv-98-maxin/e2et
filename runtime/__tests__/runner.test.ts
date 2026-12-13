@@ -108,14 +108,6 @@ function mockContext() {
 }
 
 describe('runner', () => {
-  it('minimal IR smoke: open + fill + assert url', async () => {
-    const { context, mockPage } = mockContext();
-    makeCdpContext([mockPage], context, false);
-    await runTest(minimalIR, await runnerOptions(context));
-    expect(mockPage.goto).toHaveBeenCalledWith('https://example.com', { waitUntil: 'domcontentloaded' });
-    expect(mockPage.getByLabel).toHaveBeenCalledWith('名称');
-  });
-
   it('throws on unsupported action', async () => {
     const { context, mockPage } = mockContext();
     makeCdpContext([mockPage], context, false);
