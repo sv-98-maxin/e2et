@@ -658,7 +658,15 @@ export class EvidenceCommands {
     let bodyBuffer: Buffer;
     try { bodyBuffer = Buffer.from(bodyB64, 'base64'); }
     catch { return this.fail(req, 'BAD_REQUEST', 'body-file 不是合法 base64'); }
-    if (!this.mockInterceptor) this.mockInterceptor = new MockInterceptor(cdp);
+    if (!this.mockInterceptor) {
+      const targetId = this.page.activeId() ?? this.nt?.getActiveTargetId() ?? '__source__';
+      this.mockInterceptor = new MockInterceptor(cdp, targetId, {
+        enabled: id => this.nt?.markMockEnabled(id, true),
+        disabled: id => this.nt?.markMockEnabled(id, false),
+        decision: (id, requestId, mocked) => mocked ? this.nt?.markMocked(id, requestId) : this.nt?.markMockSeen(id, requestId),
+        unknown: id => this.nt?.markMockUnknown(id),
+      });
+    }
     await this.mockInterceptor.add({ path, callIndex, status, bodyBuffer, contentType });
     appendTraceEvent(this.deps.sessionId, { t: 'mock', op: 'add', path, ...(callIndex !== undefined ? { call_index: callIndex } : {}), status, body_size: bodyBuffer.length });
     return this.ok(req, { path, mocked: true });

@@ -3,7 +3,7 @@ import * as path from 'node:path';
 import { traceDir, e2etRoot } from '../daemon/session-meta.js';
 import { ensurePrivateDir, readTraceBody } from '../daemon/trace.js';
 import type { OperationResult } from '../operation-result.js';
-import { buildReportApis } from './apis.js';
+import { apiEvidenceNeeds, buildReportApis, missingApiEvidence, type ApiEvidenceNeed } from './apis.js';
 import { renderReportHtml } from '../shared/report-render.js';
 import type { ReportCase, ReportData, ReportStep, ReportStepApi } from '../shared/report-model.js';
 import { projectReportValue, reportVerification } from '../shared/acceptance.js';
@@ -314,10 +314,19 @@ export function generateSessionReport(env: NodeJS.ProcessEnv, sid: string, optio
     const requiredRefs = [...new Set([...b.evidence.flatMap(idsOf), ...waitIds])];
     const referenced = [...new Set([...requiredRefs, ...triggerIds])];
     const apis = buildApis(referenced);
-    const missingApi = requiredRefs.some(id => !apis.some(a => a.reqId === id && a.respBody));
-    if (missingApi) facts.push('引用接口的原始响应证据缺失');
+    const apiNeeds: ApiEvidenceNeed[] = [
+      ...b.evidence.filter(e => e.t === 'assert').flatMap(e => apiEvidenceNeeds(String(e.kind), e.evidence)),
+      ...b.evidence.filter(e => e.t === 'capture').flatMap(e => {
+        const from = recordOf(recordOf(e.result)?.from);
+        return typeof from?.req_id === 'string' ? [{ reqId: from.req_id, channel: 'response_body' as const }] : [];
+      }),
+      ...waitIds.map(id => ({ reqId: id, channel: 'request_complete' as const })),
+    ];
+    const missingApiDetails = missingApiEvidence(apiNeeds, apis);
+    const missingApi = missingApiDetails.length > 0;
+    if (missingApi) facts.push(`接口原始证据缺失：${missingApiDetails.join('；')}`);
     const status: ReportStep['status'] = fail ? 'fail' : !assertions.length || assertions.some(assertion => assertion.status === 'not_run')
-      || timeout || (hasUi && !screenshot) || (requireStepCompletion && !completion) || missingApi ? 'blocked' : 'pass';
+      || timeout || obsFailed || (hasUi && !screenshot) || (requireStepCompletion && !completion) || missingApi ? 'blocked' : 'pass';
     const first = b.related[0], last = b.related.at(-1);
     const ms = Number(last?.ts_end ?? last?.ts ?? 0) - Number(first?.ts ?? 0);
     const execute = b.related.filter(a => a.kind === 'execute' && Object.hasOwn(a, 'execute_result')).at(-1);
@@ -384,7 +393,7 @@ export function generateSessionReport(env: NodeJS.ProcessEnv, sid: string, optio
   const verification = reportVerification({ events: sourceFacts.events, images: sourceFacts.images, acceptance: sourceFacts.acceptance, acceptanceCoverage });
   const conclusion = sourceFacts.run.status === 'FAIL' || acceptanceCoverage?.result === 'FAIL' || verification.result === 'FAIL' || steps.some(step => step.status === 'fail') ? 'FAIL'
     : sourceFacts.run.status === 'BLOCKED' || acceptanceCoverage?.result === 'UNVERIFIED' || !steps.length || steps.some(step => step.status === 'blocked')
-      || verification.result === 'BLOCKED' ? 'BLOCKED' : 'PASS';
+      || verification.result === 'BLOCKED' || !sourceFacts.acceptance ? 'BLOCKED' : 'PASS';
   const asserts = business.flatMap(b => b.evidence.filter(e => e.t === 'assert'));
   const allAsserts = events.filter(event => event.t === 'assert');
   const assertTotal = allAsserts.length, assertPass = allAsserts.filter(event => event.pass === true).length;
@@ -419,12 +428,17 @@ export function generateSessionReport(env: NodeJS.ProcessEnv, sid: string, optio
     missing: planNames?.filter(name => !byNameExists(name)).map(businessTitle) ?? [],
     unplanned: buckets.filter(bucket => planNames && !planNames.includes(bucket.name)).map(bucket => businessTitle(bucket.name)),
   };
+  const safeCoverage: ReportData['coverage'] = {
+    plan: coverage.plan?.map(format) ?? null, executed: coverage.executed.map(format),
+    missing: coverage.missing.map(format), unplanned: coverage.unplanned.map(format),
+  };
+  const projectedFindings = findingsList.map(format);
   const flow = readReportFlow(sid, env, linkedPath);
   const reportCase: ReportCase = { id: 'TC-01', name: title, result: conclusion, steps,
     ...(options.summary?.trim() ? { testNotes: format(options.summary) } : {}),
     events: sourceFacts.events, images: sourceFacts.images, ...(flow ? { flow } : {}), run: sourceFacts.run, sessionResult: sourceFacts.run.status, verification,
     ...(sourceFacts.acceptance ? { acceptance: sourceFacts.acceptance, acceptanceCoverage } : {}),
-    ...(appendix.length ? { appendix } : {}), ...(findingsList.length ? { findings: findingsList } : {}), ...(backendInfo ? { backendInfo } : {}) };
+    ...(appendix.length ? { appendix } : {}), ...(projectedFindings.length ? { findings: projectedFindings } : {}), ...(backendInfo ? { backendInfo } : {}) };
   const executed = actionEvents.filter(a => (a.result as Ev)?.ok === true).length;
   const assertionSummary = assertTotal
     ? `已覆盖 ${assertTotal} 条断言，${assertPass} 条通过`
@@ -441,7 +455,7 @@ export function generateSessionReport(env: NodeJS.ProcessEnv, sid: string, optio
     ...(options.summary ? [`补充说明：${options.summary}`] : []),
   ];
   const reportData: ReportData = { report_schema_version: 2, title, url, env: envStr, result: conclusion, summary: format(summaryParts.join('；')),
-    sessionId: sid, toolVersion, mocked, cases: [reportCase], coverage, findings: findingsList.map(format) };
+    sessionId: sid, toolVersion, mocked, cases: [reportCase], coverage: safeCoverage, findings: projectedFindings };
 
   // ── 写文件 ──
   const reportDir = path.join(dir, 'report');
@@ -450,7 +464,7 @@ export function generateSessionReport(env: NodeJS.ProcessEnv, sid: string, optio
   const htmlPath = path.join(reportDir, 'report.html');
   const report = {
     ...reportData,
-    coverage,
+    coverage: safeCoverage,
     actions: { total: actionEvents.length, success: executed },
     diagnostic_assertions: appendixBuckets.flatMap(b => b.evidence.filter(e => e.t === "assert")).map(projectSourceRecord),
     // P2：孤立观察完整留档（无 group 且 after 不指向任何 action；0 断言仍 BLOCKED，不伪造 PASS）

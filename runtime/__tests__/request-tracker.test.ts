@@ -125,6 +125,100 @@ describe('RequestTracker completion attribution', () => {
     expect(rec.body).toBe('');
   });
 
+  it('204 无正文 + loadingFailed ERR_ABORTED：按无正文完成 resolve，保留 errorText 证据且不置 failed', async () => {
+    const { page, emit } = makeCdpPage();
+    const tracker = new RequestTracker();
+    await tracker.start(page.context(), await page.context().__nativeEndpoint());
+    await tracker.attach(page);
+    emit('Network.requestWillBeSent', { requestId: 'req-empty', request: { url: 'https://x.com/api/empty', method: 'POST' }, type: 'Fetch' });
+    emit('Network.responseReceived', { requestId: 'req-empty', response: { status: 204, headers: { 'x-result': 'ok' } } });
+    emit('Network.loadingFailed', { requestId: 'req-empty', errorText: 'net::ERR_ABORTED' });
+    const rec = await tracker.waitForComplete(page, { path: '/api/empty', nav: 0, call_index: 1 }, 1000);
+    expect(rec.status).toBe(204);
+    expect(rec.body).toBeUndefined();
+    expect(rec.failed).toBeUndefined();
+    expect(rec.loadingFailed).toBe('net::ERR_ABORTED');
+    await tracker.dispose();
+  });
+
+  it('200 正文取消 ERR_ABORTED 仍按终端失败拒绝', async () => {
+    const { page, emit } = makeCdpPage();
+    const tracker = new RequestTracker();
+    await tracker.start(page.context(), await page.context().__nativeEndpoint());
+    await tracker.attach(page);
+    emit('Network.requestWillBeSent', requestWillBeSent('req-200', 'https://x.com/api/x'));
+    emit('Network.responseReceived', { requestId: 'req-200', response: { status: 200 } });
+    emit('Network.loadingFailed', { requestId: 'req-200', errorText: 'net::ERR_ABORTED' });
+    const { WaitApiFailure } = await import('../request-tracker.js');
+    await expect(tracker.waitForComplete(page, { path: '/api/x', nav: 0, call_index: 1 }, 1000)).rejects.toBeInstanceOf(WaitApiFailure);
+    await tracker.dispose();
+  });
+
+  it('真正无响应（loadingFailed 无 204 状态）仍按终端失败拒绝', async () => {
+    const { page, emit } = makeCdpPage();
+    const tracker = new RequestTracker();
+    await tracker.start(page.context(), await page.context().__nativeEndpoint());
+    await tracker.attach(page);
+    emit('Network.requestWillBeSent', requestWillBeSent('req-none', 'https://x.com/api/x'));
+    emit('Network.loadingFailed', { requestId: 'req-none', errorText: 'net::ERR_ABORTED' });
+    const { WaitApiFailure } = await import('../request-tracker.js');
+    await expect(tracker.waitForComplete(page, { path: '/api/x', nav: 0, call_index: 1 }, 1000)).rejects.toBeInstanceOf(WaitApiFailure);
+    await tracker.dispose();
+  });
+
+  it('204 但失败不是 ERR_ABORTED（如 CORS/ERR_FAILED）仍按终端失败拒绝', async () => {
+    const { page, emit } = makeCdpPage();
+    const tracker = new RequestTracker();
+    await tracker.start(page.context(), await page.context().__nativeEndpoint());
+    await tracker.attach(page);
+    emit('Network.requestWillBeSent', requestWillBeSent('req-cors', 'https://x.com/api/x'));
+    emit('Network.responseReceived', { requestId: 'req-cors', response: { status: 204 } });
+    emit('Network.loadingFailed', { requestId: 'req-cors', errorText: 'net::ERR_FAILED' });
+    const { WaitApiFailure } = await import('../request-tracker.js');
+    await expect(tracker.waitForComplete(page, { path: '/api/x', nav: 0, call_index: 1 }, 1000)).rejects.toBeInstanceOf(WaitApiFailure);
+    await tracker.dispose();
+  });
+
+  it('204 + ERR_ABORTED 但存在 blockedReason 证据仍按失败拒绝', async () => {
+    const { page, emit } = makeCdpPage();
+    const tracker = new RequestTracker();
+    await tracker.start(page.context(), await page.context().__nativeEndpoint());
+    await tracker.attach(page);
+    emit('Network.requestWillBeSent', requestWillBeSent('req-blocked', 'https://x.com/api/x'));
+    emit('Network.responseReceived', { requestId: 'req-blocked', response: { status: 204 } });
+    emit('Network.loadingFailed', { requestId: 'req-blocked', errorText: 'net::ERR_ABORTED', blockedReason: 'csp' });
+    const { WaitApiFailure } = await import('../request-tracker.js');
+    await expect(tracker.waitForComplete(page, { path: '/api/x', nav: 0, call_index: 1 }, 1000)).rejects.toBeInstanceOf(WaitApiFailure);
+    await tracker.dispose();
+  });
+
+  it('204 + ERR_ABORTED 但存在 CORS 证据仍按失败拒绝', async () => {
+    const { page, emit } = makeCdpPage();
+    const tracker = new RequestTracker();
+    await tracker.start(page.context(), await page.context().__nativeEndpoint());
+    await tracker.attach(page);
+    emit('Network.requestWillBeSent', requestWillBeSent('req-cors-status', 'https://x.com/api/x'));
+    emit('Network.responseReceived', { requestId: 'req-cors-status', response: { status: 204 } });
+    emit('Network.loadingFailed', { requestId: 'req-cors-status', errorText: 'net::ERR_ABORTED', corsErrorStatus: { corsError: 'MissingAllowOriginHeader' } });
+    const { WaitApiFailure } = await import('../request-tracker.js');
+    await expect(tracker.waitForComplete(page, { path: '/api/x', nav: 0, call_index: 1 }, 1000)).rejects.toBeInstanceOf(WaitApiFailure);
+    await tracker.dispose();
+  });
+
+  it('204 无正文：header 断言通过，body 断言仍因缺正文失败', async () => {
+    const { page, emit } = makeCdpPage();
+    const tracker = new RequestTracker();
+    await tracker.start(page.context(), await page.context().__nativeEndpoint());
+    await tracker.attach(page);
+    emit('Network.requestWillBeSent', { requestId: 'req-h', request: { url: 'https://x.com/api/empty', method: 'POST' }, type: 'Fetch' });
+    emit('Network.responseReceived', { requestId: 'req-h', response: { status: 204, headers: { 'x-result': 'ok' } } });
+    emit('Network.loadingFailed', { requestId: 'req-h', errorText: 'net::ERR_ABORTED' });
+    const ref = { path: '/api/empty', nav: 0, call_index: 1 };
+    await expect(executeChecks(page, [{ assert: { api: ref, header: [{ path: 'x-result', op: 'eq', value: 'ok' }] } }], createValueContext(), tracker, 1000)).resolves.toBeUndefined();
+    await expect(executeChecks(page, [{ assert: { api: ref, expect: [{ path: 'ok', op: 'eq', value: true }] } }], createValueContext(), tracker, 1000)).rejects.toThrow('响应体缺失');
+    await tracker.dispose();
+  });
+
   it('waitForComplete: 请求延后发起——订阅后请求才 emit，body 完成后 resolve', async () => {
     let releaseBody!: (b: { body: string }) => void;
     const bodyPromise = new Promise<{ body: string }>((r) => { releaseBody = r; });

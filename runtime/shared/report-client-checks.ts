@@ -28,7 +28,7 @@ export const reportImageRelations = String.raw`
     const direct = images.filter(image => image.eventId === event.id);
     const associated = actionId ? images.filter(image => image.actionId === actionId) : [];
     const candidates = event.type === 'action' ? Array.from(new Set(direct.concat(associated))) : direct.length ? direct : associated;
-    const explicit = candidates.filter(image => image.phase !== 'after_action');
+    const explicit = candidates.filter(image => image.phase !== 'after_action' && image.phase !== 'completion');
     return (explicit.length ? explicit : candidates).sort((left, right) => {
       if (preferred) {
         if (left.eventId === preferred) return -1;
@@ -238,17 +238,20 @@ export const reportEntriesProjection = String.raw`
         events.forEach(event => seen.add(event.id));
       });
       scope.events.filter(event => event.type === 'assert' && !handled.has(event.id) && !seen.has(event.id)).forEach(event => {
-        seen.add(event.id); entries.push({ scope, plan: undefined, event, events: [event] });
+        const coverage = verificationCheck(scope.caseIndex, event);
+        const events = coverage ? scope.events.filter(item => item.type === 'assert' && coverage.eventIds.includes(item.id) && !handled.has(item.id) && !seen.has(item.id)) : [event];
+        events.forEach(item => seen.add(item.id));
+        entries.push({ scope, plan: undefined, coverage, event: events.find(item => ['fail', 'error'].includes(status(item))) || events[events.length - 1], events });
       });
     });
     return entries;
   }
   function entryRole(entry) { return entry.coverage && entry.coverage.role || entry.plan && entry.plan.role; }
   function entryState(entry) {
-    if (!entry.plan) return entry.event ? status(entry.event) : 'unverified';
     const coverage = entry.coverage, original = planState(entry.events);
     if (coverage && ['fail', 'error'].includes(coverage.status)) return coverage.status;
     if (original === 'fail') return 'fail';
+    if (!entry.plan) return coverage ? coverage.status === 'not_run' ? 'unverified' : coverage.status : entry.event ? status(entry.event) : 'unverified';
     if (!coverage || !entryRole(entry) || coverage.status === 'unbound' || coverage.missing && coverage.missing.length) return 'unverified';
     if (entryRole(entry) === 'ui' && !data.cases[entry.scope.caseIndex].verification) return 'unverified';
     return coverage.status;

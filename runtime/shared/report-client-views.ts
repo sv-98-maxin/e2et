@@ -25,6 +25,7 @@ export const reportClientViews = String.raw`
     const list = node('dl', 'facts');
     fact(list, '接口', (api.method || '') + ' ' + (api.url || api.path || '未记录'), true);
     fact(list, '状态', api.status, has(api, 'status'));
+    fact(list, '来源', api.mocked === true ? 'Mock 拦截响应 · 不能作为真实 API 起点' : api.mockTracked === true ? '真实请求 · 逐请求跟踪' : '来源未证实', true);
     fact(list, '请求标识', api.reqId, has(api, 'reqId'), '未记录请求标识');
     fact(list, 'traceId', api.traceId, has(api, 'traceId'), '未采集 traceId');
     fact(list, '请求参数', api.reqBody, has(api, 'reqBody'), '未记录请求体', true);
@@ -92,7 +93,7 @@ export const reportClientViews = String.raw`
     const verification = testCase.verification, state = verificationState(testCase);
     const verified = node('span', 'case-verification row');
     verified.append(badge(state, '验收结论 ' + (state === 'unverified' ? '未核销' : state.toUpperCase())),
-      node('span', 'small muted', verification ? (verification.scope === 'declared' ? '已声明验收项' : '已观测断言') + ' · UI已核销 ' + verification.ui.passed + '/' + verification.ui.total + ' · 辅助事实 ' + verification.support.passed + '/' + verification.support.total : '结果范围未知 · UI证据未核销'));
+      node('span', 'small muted', verification ? (verification.scope === 'declared' ? '已声明验收项' : '已观测断言') + ' · UI已核销 ' + verification.ui.passed + '/' + verification.ui.total + ' · 辅助事实 ' + verification.support.passed + '/' + verification.support.total + (testCase.acceptance ? '' : ' · 未冻结验收要求') : '结果范围未知 · UI证据未核销'));
     get('case-conclusion').append(verified);
     const conclusion = node('span', 'small muted case-counts', assertions.length ? passed + ' 项断言通过' + (failed ? ' · ' + failed + ' 项失败' : '') + (unrun ? ' · ' + unrun + ' 项未执行' : '') : testCase.summary || '本用例没有断言，不能证明需求已覆盖');
     get('case-conclusion').append(conclusion);
@@ -263,6 +264,7 @@ export const reportClientViews = String.raw`
         fact(facts, '命令', has(event, 'args') ? event.args : event.input, has(event, 'args') || has(event, 'input'), '未记录脚本', true);
         fact(facts, '返回', event.actual, has(event, 'actual'), '未记录动作返回', true);
       }
+      if (event.observe === true) humanFact(facts, '观测意图', '--observe：跳过自动截图；脚本仍会执行，不保证无副作用', true);
     } else if (event.type === 'assert') {
       const expected = assertionValue(event), apis = apisForEvent(scope.caseIndex, event), api = apis[0];
       const apiAssertion = event.kind === 'api' || event.kind === 'request';

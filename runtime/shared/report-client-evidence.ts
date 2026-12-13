@@ -26,7 +26,7 @@ export const reportClientEvidence = String.raw`
     control.setAttribute('aria-label', label); control.title = label; control.setAttribute('aria-pressed', String(action === 'pause' || action === 'exit-fullscreen'));
   }
   function imageAttribution(event, image) {
-    return event.type === 'action' ? image.phase === 'after_action' ? '动作后自动截图' : '独立截图' : image.eventId === event.id ? '本检查截图' : '关联动作截图，非本检查独立取证';
+    return image.phase === 'completion' ? '步骤完成截图，非本检查独立取证' : event.type === 'action' ? image.phase === 'after_action' ? '动作后自动截图' : '独立截图' : image.eventId === event.id ? '本检查截图' : '关联动作截图，非本检查独立取证';
   }
   function triggerContext(scope) {
     const declared = scope.scenario && scope.scenario.trigger, trigger = scopeTrigger(scope);
@@ -87,7 +87,7 @@ export const reportClientEvidence = String.raw`
     const paint = image => { paintImage(scope, event, image, label, picker, stage); if (attribution && image && imageSafe(image)) label.textContent = attribution(image); };
     picker.replaceChildren();
     if (candidates.length > 1) candidates.forEach(image => {
-      const option = button((image.phase === 'after_action' ? '自动截图 · ' : '独立截图 · ') + (image.label || image.id), () => paint(image));
+      const option = button((image.phase === 'completion' ? '步骤完成截图 · ' : image.phase === 'after_action' ? '自动截图 · ' : '独立截图 · ') + (image.label || image.id), () => paint(image));
       option.dataset.imageId = image.id; picker.append(option);
     });
     paint(candidates[0]);
@@ -108,7 +108,9 @@ export const reportClientEvidence = String.raw`
     const bound = new Set(candidates.map(image => image.id));
     const associated = [...new Set(entry.events.flatMap(event => imageCandidates(entry.scope.caseIndex, event)))].filter(image => !bound.has(image.id) && imageSafe(image));
     if (associated.length) {
+      if (!candidates.length) primary.replaceChildren(node('p', 'empty', '截图已采集 · 当前面板没有关联到核销截图；下方关联画面不计入UI验收。'));
       const details = node('details', 'tech-evidence evidence-associated'), label = node('div', 'image-label'), picker = node('div', 'row small step-images'), stage = node('div', 'image-stage');
+      details.open = candidates.length === 0;
       details.append(node('summary', '', '关联画面 · 不计入UI核销'), label, picker, stage); root.append(details);
       renderImages(entry.scope, event, label, picker, stage, associated, image => '关联画面 · 来源事件 ' + image.eventId + (image.actionId ? ' · 来源动作 ' + image.actionId : '') + ' · 不计入UI核销 · ' + (image.label || image.id));
     }

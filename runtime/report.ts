@@ -160,7 +160,7 @@ export function buildReport(ir: IRv2, outcomes: StepOutcome[], options: {
     summary,
     events: options.events ?? outcomes.flatMap(outcome => outcome.events ?? []),
     images: options.images ?? [],
-    run: { ...(options.run ?? createReplayRun()), status: result },
+    run: { ...(options.run ?? createReplayRun()), status: failed ? 'FAIL' : blocked ? 'BLOCKED' : 'PASS' },
     sessionResult: result,
     recording: { ...ir.provenance },
     ...(options.acceptance ? { acceptance: options.acceptance } : {}),
@@ -171,6 +171,7 @@ export function buildReport(ir: IRv2, outcomes: StepOutcome[], options: {
   }
   reportCase.verification = reportVerification(reportCase);
   reportCase.result = stricterResult(reportCase.result, reportCase.verification.result);
+  if (!options.acceptance && reportCase.result === 'PASS') reportCase.result = 'BLOCKED';
   return projectReportFacts({
     report_schema_version: 2,
     title: ir.name,

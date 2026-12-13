@@ -15,6 +15,8 @@
 
 UI 检查的触发动作、正式断言和独立截图带相同 group。断言后立即截取当前 action 的完成态，再做下一动作或后台诊断：
 
+**没有执行前冻结的 acceptance，报告总结果保持 BLOCKED**；已执行的 UI/辅助断言仍在 `cases[].verification.checks` 逐项保留实测与截图，`ui.passed` 如实计数。要交付完整 PASS，必须在 `session start` / `verify` / `case run` 传 `--acceptance` 并声明 trigger/role。普通 assert 只形成观察证据，不能单独交付用户链路通过。
+
 验收对象的业务页面必须是画面主体，并由该页面上的正式 UI 断言证明预期。列表页 fetch 全流程只能说明接口结果；只有已声明真实 API 起点、后续 UI 结果证据完整时，才能通过“API → UI”场景。接口与 data 断言、截图均不替代正式 UI 断言。
 
 ```bash
@@ -31,7 +33,7 @@ report 直接消费 trace，不依赖 IR。返回 `data.html/json/report_dir`，
 
 页面阶段取证结束就 stop，再生成报告，不让录像包含写总结的空档。明确等人或离页工作时可以暂停录像；`cases[].flow.pauses` 保留各区间的 `startedAt/endedAt/reason`，原 action/request/assert 时间不改写。报告的“会话总时长”包含暂停，“回放时长”不包含；章节定位与高亮扣除暂停区间。暂停中的 stop 不恢复录制，且报告明确说明跳过的区间没有页面画面。暂停控制事件不是业务步骤或断言，不能改变 PASS/FAIL。
 
-UI 核销都必须有绑定当前 action、位于断言之后且属于同一文档的独立截图；未提供 plan/acceptance 也不能用自动旧图放行。自动动作图仅作关联画面。截图未传 group 时可由 after 继承动作 group，核对归属与时序；iframe 按实际子文档身份核对，外壳稳定不代表子页稳定。截图前不能插入另一个 UI 动作，组末图不能回填此前动作的检查。
+UI 核销都必须有绑定当前 action、位于断言之后且属于同一文档的独立截图；未提供 plan/acceptance 也不能用自动旧图放行。自动动作图仅作关联画面。截图未传 group 时可由 after 继承动作 group，核对归属与时序；iframe 按实际子文档身份核对，外壳稳定不代表子页稳定。截图前不能插入另一个 UI 动作，组末图不能回填此前动作的检查。每个 UI check 完成就采样自己的图；同一 declared check 的连续多条断言可以共用本 check 的后置图，不同 check 不能共用一张末图。
 
 API/exec 辅助检查可独立 group，不要求 UI 触发或截图。报告的 API 项默认看请求响应与字段原值，exec/脚本看来源命令和返回，UI 项看独立截图。辅助项仍需正式断言；只有辅助项成功不能完整 E2E PASS。步骤有失败即 FAIL；无失败但 UI、断言或引用证据不足时保留未验证/BLOCKED，后台成功不改写原 FAIL/BLOCKED。
 
@@ -45,7 +47,7 @@ e2et report merge '<sid1>' '<sid2>' --title '<标题>'
 
 ## 网络证据
 
-req 和 JSON path 从真实动作/返回取得。assert request 的 body/query、assert api 的 expect/header 各自恰好一个；引用模式只给 path 与运算符，再用 value-ref/value-from-action。header 只支持字面量，敏感、掩码或截断值不能作通过证据。自动 settle 不等于独立接口断言；缺响应或 TraceId 不重发写操作补证据。
+req 和 JSON path 从真实动作/返回取得。assert request 的 body/query、assert api 的 expect/header 各自恰好一个；引用模式只给 path 与运算符，再用 value-ref/value-from-action。header 只支持字面量，敏感、掩码或截断值不能作通过证据。证据按通道核：header 看响应头，response body 看响应正文，request body/query 看请求来源，wait 看真实完成事实；合法 204 header 不要求虚构正文，其他通道缺证据仍阻断。自动 settle 不等于独立接口断言；缺响应或 TraceId 不重发写操作补证据。
 
 ## 可选：冻结与逐项核销验收要求
 
@@ -62,9 +64,9 @@ scenario ID 对应 group，check ID 全局唯一。正式 assert 传 `--check-id
 | 字段 | 声明与核销 |
 |---|---|
 | `scenario.trigger = {"kind":"ui","action":"click"}` | action 使用实际 UI 动作，如 click/open/refresh；该动作须在同组 UI 断言之前真实执行成功。只打开页面不能核销点击路径。 |
-| `scenario.trigger = {"kind":"api","method":"POST","path":"/api/tasks/retry"}` | method 为 GET/POST/PUT/PATCH/DELETE/HEAD/OPTIONS；path 是以单个 `/` 开头的绝对路径，不含空白、query、fragment 或完整 URL。须有同组成功脚本动作及其真实请求，method/path 匹配、响应 2xx，并发生在 UI 断言之前。 |
+| `scenario.trigger = {"kind":"api","method":"POST","path":"/api/tasks/retry"}` | method 为 GET/POST/PUT/PATCH/DELETE/HEAD/OPTIONS；path 是以单个 `/` 开头的绝对路径，不含空白、query、fragment 或完整 URL。须有同组成功脚本动作及其真实请求，method/path 匹配、响应 2xx，并发生在 UI 断言之前。请求必须带逐请求 mock 来源（`mock_tracked=true` 且未命中 mock）；Mock 伪造响应或旧 trace 缺来源标记不能核销真实 API。 |
 | `check.role = "ui"` | 绑定正式 UI 断言、有效实测与当前 action 的断言后独立截图；API/data 断言不能代替。 |
-| `check.role = "support"` | API/exec 准备与诊断，绑定正式辅助断言；可独立组、省略 trigger、无需页面截图。 |
+| `check.role = "support"` | API/exec 准备与诊断，绑定正式辅助断言；可独立组、省略 trigger、无需页面截图。support 的 FAIL、未执行、实测缺失或被截断同样使该项未核销；`0/false/null/空串` 是有效原值。 |
 
 有 UI 入口的用户链路按 UI 触发声明；工具无法点击时保留受阻项和原结果，继续可独立完成的辅助诊断，不能静默改成 API 起点。仅任务本身允许外部 API 触发时才声明 API → UI，通过也不声称按钮路径验过。
 

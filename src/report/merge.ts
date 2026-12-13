@@ -9,7 +9,7 @@ import { renderReportHtml } from '../shared/report-render.js';
 import type { ReportCase, ReportCoverage, ReportData, ReportStep } from '../shared/report-model.js';
 import { projectReportValue, reportVerification } from '../shared/acceptance.js';
 import { UI_ASSERT_KINDS } from '../shared/report-verification.js';
-import { buildReportApis } from './apis.js';
+import { apiEvidenceNeeds, buildReportApis, missingApiEvidence, type ApiEvidenceNeed } from './apis.js';
 import { AcceptanceInputError, readAcceptanceSnapshot } from './acceptance.js';
 import { SourceFactsError, buildSourceFacts, projectSourceRecord, type SourceFacts } from './source-facts.js';
 import { readReportFlow } from './flow.js';
@@ -24,6 +24,7 @@ const record = (v: unknown): v is Ev => !!v && typeof v === 'object' && !Array.i
 const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every(s => typeof s === 'string');
 const tighten = (...rs: Result[]): Result => results[Math.max(...rs.map(r => results.indexOf(r)))] as Result;
 const terminal = (r: unknown): Result => r === 'fail' ? 'FAIL' : r === 'pass' ? 'PASS' : 'BLOCKED';
+const safeText = (value: string): string => String(projectReportValue(value).value);
 
 export class ReportMergeError extends Error {
   constructor(readonly code: string, message: string) { super(message); }
@@ -153,6 +154,24 @@ export function mergeReports(sids: string[], env: NodeJS.ProcessEnv, linkedPath:
     const appendix = groups.length ? diagnostics : [];
     const shape = (value: unknown): unknown => value === undefined ? undefined : JSON.parse(JSON.stringify(value));
     const checkSame = (saved: unknown, actual: unknown, field: string) => requireInput(isDeepStrictEqual(saved, shape(actual)), `报告与最终 trace 的 ${field} 不一致（陈旧或证据损坏）: ${sid}`, 'REPORT_STALE');
+    const noOptionalKeys: ReadonlySet<string> = new Set();
+    const sameProjection = (saved: unknown, actual: unknown, optional: ReadonlySet<string>): boolean => {
+      if (Array.isArray(saved) || Array.isArray(actual)) {
+        return Array.isArray(saved) && Array.isArray(actual) && saved.length === actual.length
+          && saved.every((item, index) => sameProjection(item, actual[index], optional));
+      }
+      if (record(saved) && record(actual)) {
+        for (const key of new Set([...Object.keys(saved), ...Object.keys(actual)])) {
+          const hasSaved = Object.hasOwn(saved, key), hasActual = Object.hasOwn(actual, key);
+          if (!hasSaved && optional.has(key)) continue;
+          if (!hasSaved || !hasActual || !sameProjection(saved[key], actual[key], noOptionalKeys)) return false;
+        }
+        return true;
+      }
+      return isDeepStrictEqual(saved, actual);
+    };
+    const checkProjection = (saved: unknown, actual: unknown, field: string, optional: ReadonlySet<string>) =>
+      requireInput(sameProjection(saved, shape(actual), optional), `报告与最终 trace 的 ${field} 不一致（陈旧或证据损坏）: ${sid}`, 'REPORT_STALE');
     const readImage = (file: string): string | undefined => {
       requireInput(path.dirname(file) === path.resolve(e2etRoot(env), 'workspace', 'screenshots')
         && path.basename(file).startsWith(`${sid}_`) && file.endsWith('.png'), `截图来源路径不符: ${sid}`);
@@ -168,14 +187,21 @@ export function mergeReports(sids: string[], env: NodeJS.ProcessEnv, linkedPath:
       throw error;
     }
     const sourceCase = report.cases[0];
-    checkSame(sourceCase.events, sourceFacts.events, 'events 安全投影');
+    checkProjection(sourceCase.events, sourceFacts.events, 'events 安全投影', new Set(['observe']));
     checkSame(sourceCase.images, sourceFacts.images, 'images/引用/截图字节');
     if (sourceCase.flow !== undefined) checkSame(sourceCase.flow, readReportFlow(sid, env, linkedPath), 'flow/原始帧字节/顺序/时间');
     checkSame(sourceCase.run, sourceFacts.run, 'Source run/启动版本/身份');
     checkSame(sourceCase.acceptance, sourceFacts.acceptance, '启动时冻结的 acceptance');
-    checkSame(sourceCase.acceptanceCoverage, sourceFacts.acceptanceCoverage, 'acceptanceCoverage 全部尝试');
-    const verification = reportVerification({ events: sourceFacts.events, images: sourceFacts.images, acceptance: sourceFacts.acceptance, acceptanceCoverage: sourceFacts.acceptanceCoverage });
-    checkSame(sourceCase.verification, verification, '用户链路证据核销');
+    const coverageResult = (value: unknown): Result => value === 'FAIL' ? 'FAIL' : value === 'UNVERIFIED' || value === 'BLOCKED' ? 'BLOCKED' : 'PASS';
+    const savedCoverage = sourceCase.acceptanceCoverage;
+    const acceptanceCoverage = sourceFacts.acceptanceCoverage && {
+      ...sourceFacts.acceptanceCoverage,
+      result: (() => { const result = tighten(coverageResult(savedCoverage?.result), coverageResult(sourceFacts.acceptanceCoverage!.result));
+        return result === 'FAIL' ? 'FAIL' as const : result === 'PASS' ? 'PASS' as const : 'UNVERIFIED' as const; })(),
+    };
+    const recomputed = reportVerification({ events: sourceFacts.events, images: sourceFacts.images, acceptance: sourceFacts.acceptance, acceptanceCoverage });
+    requireInput(record(sourceCase.verification) && results.includes(String(sourceCase.verification.result)), `用户链路证据核销缺结果: ${sid}`, 'REPORT_STALE');
+    const verification = { ...recomputed, result: tighten(String(sourceCase.verification!.result) as Result, recomputed.result) };
     requireInput(new Set(sourceCase.events!.map(event => event.id)).size === sourceCase.events!.length, `Source event id 重复: ${sid}`);
     checkSame(report.assert_details, business.flatMap(b => b.evidence.filter(e => e.t === 'assert')).map(projectSourceRecord), 'assert_details');
     checkSame(report.diagnostic_assertions, appendix.flatMap(b => b.evidence.filter(e => e.t === 'assert')).map(projectSourceRecord), 'diagnostic_assertions');
@@ -253,24 +279,37 @@ export function mergeReports(sids: string[], env: NodeJS.ProcessEnv, linkedPath:
       const ids = [...new Set([...requiredIds, ...triggerIds])];
       const apis = buildReportApis(requests, ids, readBody);
       // 比较 JSON 落盘形态，省略 undefined 并保留实际证据值。
-      checkSame(step.apis ?? [], JSON.parse(JSON.stringify(apis)), '显式请求原始证据');
+      checkProjection(step.apis ?? [], apis, '显式请求原始证据', new Set(['mocked', 'mockTracked']));
       const execute = b.related.filter(a => a.kind === 'execute' && Object.hasOwn(a, 'execute_result')).at(-1);
       checkSame(step.executeResult, execute ? { json: JSON.stringify(projectReportValue(execute.execute_result).value) ?? '缺失', truncated: record(execute.execute_result) && execute.execute_result._truncated === true } : undefined, 'executeResult');
       const failed = b.owned.some(a => record(a.result) && a.result.ok === false) || assertions.some(a => a.pass !== true && a.status !== 'not_run')
         || captures.some(capture => record(capture.result) && capture.result.ok === false)
         || b.evidence.some(e => e.t === 'hover_cleanup_error');
+      const apiNeeds: ApiEvidenceNeed[] = [
+        ...b.evidence.filter(e => e.t === 'assert').flatMap(e => apiEvidenceNeeds(String(e.kind), e.evidence)),
+        ...b.evidence.filter(e => e.t === 'capture').flatMap(e => {
+          const result = record(e.result) ? e.result : undefined;
+          const from = result && record(result.from) ? result.from : undefined;
+          return typeof from?.req_id === 'string' ? [{ reqId: from.req_id, channel: 'response_body' as const }] : [];
+        }),
+        ...b.owned.flatMap(a => Array.isArray(a.explicit_wait_api) ? a.explicit_wait_api.flatMap(w =>
+          record(w) && typeof w.req_id === 'string' ? [{ reqId: w.req_id, channel: 'request_complete' as const }] : []) : []),
+      ];
+      const missingApi = missingApiEvidence(apiNeeds, apis);
       const blocked = !assertions.length || assertions.some(assertion => assertion.status === 'not_run') || hasUi && !screenshot || hasUi && report.coverage?.plan !== null && !sourceFacts.acceptance && !completion
         || b.owned.some(a => Array.isArray(a.settled_by) && a.settled_by.some(s => record(s) && s.kind === 'timeout'))
-        || requiredIds.some(id => !apis.some(a => a.reqId === id && a.respBody));
+        || missingApi.length > 0;
       const result = tighten(terminal(step.status), failed ? 'FAIL' : blocked ? 'BLOCKED' : 'PASS');
       return { ...step, sourceStatus: step.status, status: result.toLowerCase() as ReportStep['status'] };
     });
     const cases = report.cases.map(c => {
       const steps = checkSteps(c.steps, business, true);
       const diagnosticSteps = checkSteps(c.appendix ?? [], appendix, false);
-      const acceptanceResult = sourceFacts.acceptanceCoverage?.result === 'FAIL' ? 'FAIL' : sourceFacts.acceptanceCoverage?.result === 'UNVERIFIED' ? 'BLOCKED' : 'PASS';
-      const result = tighten(c.result, report.result, report.conclusion as Result, sessionResult, sourceFacts.run.status, acceptanceResult, verification.result, ...steps.map(s => terminal(s.status)));
+      const acceptanceResult = acceptanceCoverage?.result === 'FAIL' ? 'FAIL' : acceptanceCoverage?.result === 'UNVERIFIED' ? 'BLOCKED' : 'PASS';
+      const result = tighten(c.result, report.result, report.conclusion as Result, sessionResult, sourceFacts.run.status, acceptanceResult, verification.result,
+        ...(!sourceFacts.acceptance ? ['BLOCKED' as Result] : []), ...steps.map(s => terminal(s.status)));
       return { ...c, id: `${sid}:${c.id}`, name: `[${sid}] ${c.name}`, steps, result,
+        ...(acceptanceCoverage ? { acceptanceCoverage } : {}), verification,
         ...(c.appendix ? { appendix: diagnosticSteps } : {}), summary: c.summary ?? report.summary,
         url: report.url, env: report.env, toolVersion: report.toolVersion, sessionId: sid,
         coverage: c.coverage ?? report.coverage, sourceResult: c.result, sessionResult,
@@ -291,21 +330,30 @@ export function mergeReports(sids: string[], env: NodeJS.ProcessEnv, linkedPath:
   });
 
   const cases = sources.flatMap(s => s.cases);
+  const safeCases = cases.map(c => ({
+    ...c,
+    ...(c.findings ? { findings: c.findings.map(safeText) } : {}),
+    ...(c.coverage ? { coverage: {
+      plan: c.coverage.plan?.map(safeText) ?? null, executed: c.coverage.executed.map(safeText),
+      missing: c.coverage.missing.map(safeText), unplanned: c.coverage.unplanned.map(safeText),
+    } } : {}),
+  }));
   const steps = cases.flatMap(c => c.steps);
   const assertions = steps.flatMap(s => s.assertions ?? []);
   const conclusion = tighten(...cases.map(c => c.result));
+  const safeCoverage: ReportData['coverage'] = {
+    plan: null,
+    executed: cases.flatMap(c => (c.coverage?.executed ?? c.steps.map(s => s.action)).map(n => `[${c.id}] ${n}`)).map(safeText),
+    missing: cases.flatMap(c => (c.coverage?.missing ?? []).map(n => `[${c.id}] ${n}`)).map(safeText),
+    unplanned: cases.flatMap(c => (c.coverage?.unplanned ?? []).map(n => `[${c.id}] ${n}`)).map(safeText),
+  };
   const report: ReportData = {
     report_schema_version: 2, title: String(projectReportValue(title || 'E2E 原生会话报告汇总').value), url: '', env: [...new Set(cases.map(c => c.env))].join(' / '),
     toolVersion: [...new Set(cases.map(c => c.toolVersion))].join(' / '), sessionId: sids.join(', '),
     result: conclusion, mocked: sources.some(s => s.mocked),
     links: sources.map(s => ({ label: `来源报告 ${s.source.session_id}`, url: pathToFileURL(s.source.html).href })),
     summary: `聚合 ${sids.length} 份原生报告、${cases.length} 个用例、${steps.length} 个业务步骤、${assertions.length} 条断言；仅代表输入报告的验证范围，不能证明完整需求覆盖。各来源终态、环境和覆盖边界见用例详情。`,
-    cases, coverage: {
-      plan: null,
-      executed: cases.flatMap(c => (c.coverage?.executed ?? c.steps.map(s => s.action)).map(n => `[${c.id}] ${n}`)),
-      missing: cases.flatMap(c => (c.coverage?.missing ?? []).map(n => `[${c.id}] ${n}`)),
-      unplanned: cases.flatMap(c => (c.coverage?.unplanned ?? []).map(n => `[${c.id}] ${n}`)),
-    },
+    cases: safeCases, coverage: safeCoverage,
   };
   const data = { ...report, conclusion, sources: sources.map(s => s.source), stats: { cases: cases.length, steps: steps.length,
     asserts: { total: assertions.length, pass: assertions.filter(a => a.pass === true).length } } };

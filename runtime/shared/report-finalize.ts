@@ -45,6 +45,7 @@ export function projectReportFacts(data: ReportData): ReportData {
     const projected = safe.cases[index]!;
     projected.id = original.id;
     projected.sessionId = original.sessionId;
+    if ('sessionResult' in original) projected.sessionResult = original.sessionResult;
     if (original.run && projected.run) projected.run.id = original.run.id;
     if (original.recording && projected.recording && 'session_id' in original.recording) {
       projected.recording.session_id = original.recording.session_id;
@@ -52,7 +53,7 @@ export function projectReportFacts(data: ReportData): ReportData {
     projected.events = original.events?.map(event => {
       const projection = projectReportValue(event);
       const value = projection.value as ReportEvent;
-      for (const key of ['id', 'actionId', 'checkId', 'group'] as const) {
+      for (const key of ['id', 'actionId', 'checkId', 'group', 'imageId'] as const) {
         if (event[key] !== undefined) value[key] = event[key];
       }
       if (projection.redacted || event.redacted) value.redacted = true;
@@ -97,6 +98,12 @@ export function projectReportFacts(data: ReportData): ReportData {
     if (original.verification && projected.verification) projected.verification.triggers = projected.verification.triggers.map((trigger, triggerIndex) => ({
       ...trigger, group: original.verification!.triggers[triggerIndex]!.group, actionIds: [...original.verification!.triggers[triggerIndex]!.actionIds],
     }));
+    if (original.verification?.checks && projected.verification?.checks) {
+      projected.verification.checks = projected.verification.checks.map((check, checkIndex) => {
+        const source = original.verification!.checks![checkIndex]!;
+        return { ...check, id: source.id, eventIds: [...source.eventIds], ...(source.imageIds ? { imageIds: [...source.imageIds] } : {}) };
+      });
+    }
     return projected;
   });
   return safe;
@@ -227,6 +234,7 @@ export function finalizeReport(input: FinalizeInput): ReportData {
       }
       reportCase.verification = reportVerification(reportCase);
       reportCase.result = stricterResult(reportCase.result, reportCase.verification.result);
+      if (!input.acceptance && reportCase.result === 'PASS') reportCase.result = 'BLOCKED';
       const errors = [...(test.errors ?? []), ...(input.errors ?? [])];
       if (globalFailure && !errors.length) errors.push({ code: 'PLAYWRIGHT_FAILED', message: `Playwright 最终状态 ${input.status ?? '未提供'}；退出码 ${input.exitCode ?? '未提供'}` });
       for (const error of errors) addError(reportCase, error, true);

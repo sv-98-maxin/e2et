@@ -98,6 +98,7 @@ export async function executeChecks(
   timeout: number,
   results: AssertionResult[] = [],
   readContext?: (frames?: Frame[]) => Promise<ReportPageContext | undefined>,
+  onCheck?: (rows: AssertionResult[], check: Check, index: number) => Promise<void>,
 ): Promise<void> {
   const start = Date.now();
   const list = checks ?? [];
@@ -131,6 +132,7 @@ export async function executeChecks(
         const current = await readUiContext(check.frame).catch(() => undefined);
         if (observed.context) observed.context.stable = samePageContext(observed.context, current);
       }
+      await onCheck?.(rows, check, index);
     }
   }
 }

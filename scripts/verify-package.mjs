@@ -32,26 +32,26 @@ const state = path.join(privateDir, 'state.json');
 const planFile = path.join(artifacts, 'plan.json');
 const acceptanceFile = path.join(artifacts, 'acceptance.json');
 const acceptanceDocument = { schemaVersion: 1, scenarios: [
-  { id: 'click', goal: '一次可信点击产生精确请求', source: { kind: 'contract', text: 'loopback 可信点击合同' },
+  { id: 'click', goal: '一次可信点击产生精确请求', trigger: { kind: 'ui', action: 'click' }, source: { kind: 'contract', text: 'loopback 可信点击合同' },
     preconditions: ['新页面点击计数为 0，尚无可信点击'], checks: [
-      { id: 'click-before', expectation: '点击0;trusted:false' },
-      { id: 'click-after', expectation: '点击1;trusted:true' },
-      { id: 'request-id', expectation: '请求 body.id 为 beta-click' },
-      { id: 'request-count', expectation: '请求 body.count 为 1' },
-      { id: 'request-trusted', expectation: '请求 body.trusted 为 true' },
+      { id: 'click-before', role: 'support', expectation: '点击0;trusted:false' },
+      { id: 'click-after', role: 'ui', expectation: '点击1;trusted:true' },
+      { id: 'request-id', role: 'support', expectation: '请求 body.id 为 beta-click' },
+      { id: 'request-count', role: 'support', expectation: '请求 body.count 为 1' },
+      { id: 'request-trusted', role: 'support', expectation: '请求 body.trusted 为 true' },
     ] },
-  { id: 'native', goal: '名称与描述使用本次动态输入', source: { kind: 'contract', text: 'loopback 原生输入合同' },
+  { id: 'native', goal: '名称与描述使用本次动态输入', trigger: { kind: 'ui', action: 'fill' }, source: { kind: 'contract', text: 'loopback 原生输入合同' },
     preconditions: ['新页面商品名称为空'], checks: [
-      { id: 'native-empty', expectation: '商品名称初始为空' },
-      { id: 'native-name', expectation: '商品名称等于本次生成动作的值' },
-      { id: 'native-description', expectation: '工具描述等于本次 pkgName 的值' },
+      { id: 'native-empty', role: 'support', expectation: '商品名称初始为空' },
+      { id: 'native-name', role: 'ui', expectation: '商品名称等于本次生成动作的值' },
+      { id: 'native-description', role: 'ui', expectation: '工具描述等于本次 pkgName 的值' },
     ] },
-  { id: 'aria', goal: '只改变目标选择池并消费本次动态选项名', source: { kind: 'contract', text: 'loopback 标准 ARIA 合同' },
+  { id: 'aria', goal: '只改变目标选择池并消费本次动态选项名', trigger: { kind: 'ui', action: 'select' }, source: { kind: 'contract', text: 'loopback 标准 ARIA 合同' },
     preconditions: ['主池与竞争池均未选择'], checks: [
-      { id: 'aria-empty', expectation: '主池初始未选择' },
-      { id: 'aria-selected', expectation: '主池选择蔬菜' },
-      { id: 'aria-competing-pool', expectation: '竞争池仍未选择' },
-      { id: 'aria-dynamic-assert', expectation: '动态选项状态等于本次选择动作的值' },
+      { id: 'aria-empty', role: 'support', expectation: '主池初始未选择' },
+      { id: 'aria-selected', role: 'ui', expectation: '主池选择蔬菜' },
+      { id: 'aria-competing-pool', role: 'support', expectation: '竞争池仍未选择' },
+      { id: 'aria-dynamic-assert', role: 'ui', expectation: '动态选项状态等于本次选择动作的值' },
     ] },
 ] };
 const acceptanceBytes = Buffer.from(JSON.stringify(acceptanceDocument, null, 2));
@@ -331,10 +331,23 @@ function factContract(reportCase) {
     assert.equal(image.actionId, event.actionId);
     screenshot(image.src);
     if (reportCase.run.mode === 'replay') {
-      assert(['after_action', 'after_checks'].includes(image.phase));
-      const checks = events.filter(event => event.type === 'assert' && event.actionId === image.actionId && event.executed === true);
-      assert.equal(image.phase, checks.length ? 'after_checks' : 'after_action');
-      assert(checks.every(check => check.sequence < image.sequence), 'Completion image precedes its checks');
+      assert(['after_action', 'after_checks', 'completion'].includes(image.phase));
+      if (image.phase !== 'completion') {
+        const checks = events.filter(event => event.type === 'assert' && event.actionId === image.actionId && event.executed === true);
+        assert.equal(image.phase, checks.length ? 'after_checks' : 'after_action');
+      }
+    }
+  }
+  if (reportCase.run.mode === 'replay' && reportCase.acceptance) {
+    const uiCheckIds = new Set(reportCase.acceptance.document.scenarios.flatMap(scenario => scenario.checks)
+      .filter(check => check.role === 'ui').map(check => check.id));
+    const uiChecks = events.filter(event => event.type === 'assert' && event.executed === true && uiCheckIds.has(event.checkId));
+    const evidenceImages = images.filter(image => image.phase !== 'completion');
+    for (const check of uiChecks) assert(evidenceImages.some(image => image.actionId === check.actionId && image.sequence > check.sequence),
+      `Replay UI check ${check.checkId} has no post-check image`);
+    for (const actionId of new Set(uiChecks.map(check => check.actionId))) {
+      assert(evidenceImages.filter(image => image.actionId === actionId).length >= uiChecks.filter(check => check.actionId === actionId).length,
+        'Replay reused one image across UI checks of the same action');
     }
   }
   for (const event of events) {
@@ -960,6 +973,7 @@ async function main() {
   const check = (label, sub, args, group) => invoke(label, ['assert', sub, '-s', sid, ...args, '--group', group, '--check-id', label]);
   const shots = [];
   const shot = async (label, group) => { const data = await page(label, 'screenshot', ['--intent', `${group}完成态`], group); shots.push({ group, path: data.path, ...png(fs.readFileSync(data.path)) }); };
+  const uiShot = async (label, group) => await page(label, 'screenshot', ['--intent', `${group}检查后证据`], group);
   const sourceBefore = await observations();
   await page('click-open', 'open', [`${origin}/contract-beta-actions`, '--intent', '打开点击夹具'], 'click');
   await page('click-state', 'state', []);
@@ -977,6 +991,7 @@ async function main() {
   await page('native-ref', 'fill', ['css=#desc-input', '', '--value-ref', 'pkgName', '--mode', 'type', '--intent', '消费本次输入'], 'native');
   await page('native-blur', 'press', ['Tab', '--intent', '输入失焦'], 'native');
   await check('native-name', 'field', ['商品名称', '--value-from-action', fill.action_id], 'native');
+  await uiShot('native-name-screenshot', 'native');
   await check('native-description', 'field', ['工具描述', '--value-ref', 'pkgName'], 'native');
   await shot('native-screenshot', 'native');
   await page('aria-open', 'open', [`${origin}/contract-selection`, '--intent', '打开标准ARIA夹具'], 'aria');
@@ -984,6 +999,7 @@ async function main() {
   await check('aria-empty', 'text', ['未选择', '--within', 'css=#sel-cs-status'], 'aria');
   await page('aria-select', 'select', ['role=button:单选类目', '蔬菜', '--intent', 'ARIA选择蔬菜'], 'aria');
   await check('aria-selected', 'text', ['蔬菜', '--within', 'css=#sel-cs-status'], 'aria');
+  await uiShot('aria-selected-screenshot', 'aria');
   await check('aria-competing-pool', 'text', ['未选择', '--within', 'css=#sel-other-status'], 'aria');
   await page('aria-dynamic-template', 'fill', ['css=#dyn-seed', '', '--value-template', 'label-${random}', '--save-as', 'optionName', '--intent', '生成动态选项名'], 'aria');
   const selected = await page('aria-dynamic-select', 'select', ['role=button:动态类目', '--value-ref', 'optionName', '--intent', '选择本次动态选项'], 'aria');
@@ -1061,6 +1077,7 @@ async function main() {
   await secondPage('native-ref', 'fill', ['css=#desc-input', '', '--value-ref', 'pkgName', '--mode', 'type', '--intent', '消费本次输入'], 'native');
   await secondPage('native-blur', 'press', ['Tab', '--intent', '输入失焦'], 'native');
   await secondCheck('native-name', 'field', ['商品名称', '--value-from-action', secondFill.action_id], 'native');
+  await secondPage('native-name-screenshot', 'screenshot', ['--intent', '原生输入检查后证据'], 'native');
   await secondCheck('native-description', 'field', ['工具描述', '--value-ref', 'pkgName'], 'native');
   await secondPage('native-screenshot', 'screenshot', ['--intent', '原生输入完成态'], 'native');
   await secondPage('aria-open', 'open', [`${origin}/contract-selection`, '--intent', '打开标准ARIA夹具'], 'aria');

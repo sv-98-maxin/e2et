@@ -65,7 +65,7 @@ function caseTrace(): any[] {
   ];
 }
 
-let home: string, library: string, source: string, traceFile: string, previous: string | undefined;
+let home: string, library: string, source: string, traceFile: string, acceptanceFile: string, previous: string | undefined;
 let ir: IRv2, events: any[], stdout: string[], deps: RouterDeps;
 let uploadName = '', blobSha = '';
 
@@ -73,7 +73,9 @@ async function dispatch(argv: string[], input: RouterDeps): Promise<number> {
   if (!input.homeDir || path.resolve(input.homeDir) !== path.resolve(home)) {
     throw new Error('测试门禁：RouterDeps.homeDir 必须指向本用例隔离目录');
   }
-  return rawDispatch(argv, input);
+  const withAcceptance = (argv[0] === 'verify' || argv[0] === 'case' && argv[1] === 'run') && !argv.includes('--acceptance')
+    ? [...argv, '--acceptance', acceptanceFile] : argv;
+  return rawDispatch(withAcceptance, input);
 }
 
 function writeSources() {
@@ -95,9 +97,9 @@ function passingAttachment(runId: string) {
   return { report_schema_version: 2, result: 'PASS', mocked: false, cases: [{
     id: 'case-1', name: 'verify-case', result: 'PASS',
     steps: [{ index: 1, action: '打开页面并核验', observation: '页面文本通过', duration: '1ms', status: 'pass', actionIds: ['e1'], eventIds: ['e1', 'as1', 'shot1'] }],
-    events: [{ id: 'e1', actionId: 'e1', sequence: 0, type: 'action', kind: 'open', status: 'pass', executed: true },
-      { id: 'as1', actionId: 'e1', sequence: 1, type: 'assert', kind: 'text', status: 'pass', executed: true, expect: { contains: '提交成功' }, actual: '提交成功', actualStatus: 'present', context },
-      { id: 'shot1', actionId: 'e1', sequence: 2, type: 'screenshot', kind: 'screenshot', status: 'pass', imageId: 'image1', context }],
+    events: [{ id: 'e1', actionId: 'e1', sequence: 0, type: 'action', kind: 'open', group: 'flow', status: 'pass', executed: true },
+      { id: 'as1', actionId: 'e1', sequence: 1, type: 'assert', kind: 'text', group: 'flow', checkId: 'done', status: 'pass', executed: true, expect: { contains: '提交成功' }, actual: '提交成功', actualStatus: 'present', context },
+      { id: 'shot1', actionId: 'e1', sequence: 2, type: 'screenshot', kind: 'screenshot', group: 'flow', status: 'pass', imageId: 'image1', context }],
     images: [{ id: 'image1', eventId: 'shot1', actionId: 'e1', sequence: 2, phase: 'after_checks', src: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M8AAAMBAQDJ/pLvAAAAAElFTkSuQmCC' }],
     run: { id: runId, mode: 'replay', status: 'PASS' },
   }] };
@@ -154,6 +156,14 @@ beforeEach(() => {
   library = path.join(home, '.e2et/library');
   source = path.join(home, 'workspace/ir/verify-case.ir.json');
   traceFile = path.join(home, 'workspace/traces/s_verify/trace.jsonl');
+  acceptanceFile = path.join(home, 'acceptance.json');
+  fs.writeFileSync(acceptanceFile, JSON.stringify({
+    schemaVersion: 1,
+    scenarios: [{
+      id: 'flow', goal: '提交后看到成功', trigger: { kind: 'ui', action: 'open' }, source: { kind: 'user', text: '提交成功' }, preconditions: [],
+      checks: [{ id: 'done', role: 'ui', expectation: '页面显示提交成功' }],
+    }],
+  }));
   fs.mkdirSync(path.dirname(source), { recursive: true });
   fs.mkdirSync(path.dirname(traceFile), { recursive: true });
   ir = caseIR(); events = caseTrace(); stdout = [];

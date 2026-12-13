@@ -31,6 +31,8 @@ export interface RequestRecord {
   requestBody?: string;
   /** 终端失败原因（loadingFailed 或 body 读取拒绝）；一经记录不再被后续完成回调清除。 */
   failed?: string;
+  noBody?: true;
+  loadingFailed?: string;
 }
 
 /** waitForComplete 失败：命中的请求终端失败。 */
@@ -1426,7 +1428,9 @@ export class RequestTracker {
     reg.inflight.delete(resolved.key);
     // 立即写 terminal failure 并通知；late postData 不能清除该失败
     if (hop.record.failed === undefined) {
-      hop.record.failed = String(params?.errorText ?? 'request_failed');
+      const errorText = String(params?.errorText ?? 'request_failed');
+      const blockedReason = typeof params?.blockedReason === 'string' ? params.blockedReason : undefined;
+      const corsError = params?.corsErrorStatus !== undefined && params.corsErrorStatus !== null;
       this.diagnostic('request', {
         targetId: reg.targetId,
         contextId: this.browserContextId,
@@ -1435,7 +1439,16 @@ export class RequestTracker {
         callIndex: hop.record.call_index,
         status: hop.record.status,
         phase: 'loadingFailed',
+        errorText,
+        ...(blockedReason ? { blockedReason } : {}),
+        ...(corsError ? { corsError: true } : {}),
       });
+      if (!blockedReason && !corsError && errorText === 'net::ERR_ABORTED' && hop.record.status === 204 && hop.record.body === undefined) {
+        hop.record.noBody = true;
+        hop.record.loadingFailed = errorText;
+      } else {
+        hop.record.failed = errorText;
+      }
       this.notifyCompletion();
     }
     if (hop.mainDocument) this.nav.finishPending(reg.state);
@@ -1477,7 +1490,7 @@ export class RequestTracker {
     // 立即可就绪的 record：仍需在 close/abort 未发生的前提下接受
     const initial = this.query(ref.path, ref.nav, ref.call_index);
     if (initial?.failed) return Promise.reject(new WaitApiFailure(ref, initial.failed));
-    if (initial?.body !== undefined) return Promise.resolve(initial);
+    if (initial?.body !== undefined || initial?.noBody === true) return Promise.resolve(initial);
 
     return new Promise<RequestRecord>((resolve, reject) => {
       let settled = false;
@@ -1490,7 +1503,7 @@ export class RequestTracker {
         const rec = this.query(ref.path, ref.nav, ref.call_index);
         if (!rec) return; // 请求还未发起，继续等
         if (rec.failed) { cleanup(); reject(new WaitApiFailure(ref, rec.failed)); return; }
-        if (rec.body !== undefined) { cleanup(); resolve(rec); return; }
+        if (rec.body !== undefined || rec.noBody === true) { cleanup(); resolve(rec); return; }
       };
       const onTimeout = (): void => {
         if (settled) return;

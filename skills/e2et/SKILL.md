@@ -36,7 +36,11 @@ metadata:
 ```bash
 task_state="$(mktemp "$workspace/anonymous.XXXXXXXX")"
 printf '%s\n' '{"cookies":[],"origins":[]}' > "$task_state"
-E2ET_AUTH_STATE="$task_state" e2et session start --auth imported --browser managed
+cat > "$workspace/title-acceptance.json" <<'JSON'
+{"schemaVersion":1,"scenarios":[{"id":"title","goal":"页面显示预期标题","trigger":{"kind":"ui","action":"open"},"source":{"kind":"user","text":"标题包含预期文案"},"preconditions":[],"checks":[{"id":"title.text","role":"ui","title":"页面标题正确","method":"打开页面后读取标题文本。","expectation":"标题包含预期文案"}]}]}
+JSON
+E2ET_AUTH_STATE="$task_state" e2et session start --auth imported --browser managed \
+  --acceptance "$workspace/title-acceptance.json"
 ```
 
 从启动结果取 `data.session_id` 作为 `sid`；`url`、`expected` 来自任务。
@@ -50,7 +54,7 @@ e2et page state -s "$sid"
 确认进入待测页面，再从 state 取实际标题定位作为 `target`，例如 `css=h1`。
 
 ```bash
-e2et assert text -s "$sid" "$expected" --within "$target" --group title
+e2et assert text -s "$sid" "$expected" --within "$target" --group title --check-id title.text
 e2et page screenshot -s "$sid" --intent '标题检查完成态' --group title
 ```
 
@@ -63,9 +67,10 @@ e2et report -s "$sid"
 
 - 经过 SSO 后已回到业务页，继续测试；仍停在登录页时，按[身份恢复](references/setup-auth.md#登录重定向)处理。一次跳转不判业务 `BLOCKED`。
 - 涉及输入时先核[控件是否支持](references/operations.md#输入与控件)。只跳过受阻动作及依赖它的检查，能独立验证的继续跑。
-- UI 检查的动作、正式断言、独立截图用同一 group；断言后立即截图，绑定当前 action，再做下一动作或后台诊断。组末图不能回填此前阶段。普通检查直接 assert；多项业务验收用 [acceptance](references/acceptance.md#可选冻结与逐项核销验收要求)，执行前声明 scenario.trigger、check.role，并写短 `title`、具体 `method` 和完整 `expectation`。实际结果由绑定断言生成，不预填成功文案。
+- UI 检查的动作、正式断言、独立截图用同一 group；每个 UI 检查完成就断言并立即截图，绑定当前 action，再进入下一检查或后台诊断。每个 check 只认自己的断言后图；同一 declared check 的连续断言可共用本 check 的后置图，不同 check 不能共用。组末图不能回填此前阶段。交付完整 PASS 必须在执行前用 [acceptance](references/acceptance.md#可选冻结与逐项核销验收要求) 冻结 scenario.trigger、check.role，并写短 `title`、具体 `method` 和完整 `expectation`；未冻结 acceptance 时总报告 BLOCKED，逐项已执行观察证据仍保留 PASS。实际结果由绑定断言生成，不预填成功文案。
 - **有 UI 入口的用户链路必须实际从该 UI 动作触发。** 工具点不动时保留 FAIL/BLOCKED 与未执行项；接口可用不能成为静默改成 API 场景的理由。任务本身允许外部 API 起点时，声明真实 method/path，再打开对应业务页做正式 UI 断言与独立截图；只证明“API → UI”，不声称按钮路径验过。验收页面必须是截图主体，data/API 的 PASS 不替代页面结果。
 - API/exec 准备与诊断用 `role: "support"`，可独立 group，无需强塞页面图；API 看请求响应及字段原值，exec/脚本看来源命令与返回，UI 看独立截图。辅助检查全成功但没有 UI 业务项，仍不能完整 E2E PASS。未声明的 PRD 条件由 Agent 保留缺口，CLI 只报告已声明范围。
+- `--observe` 只表示观测意图并跳过自动截图；脚本仍会执行，不保证无副作用，不能拿它把任意 execute 洗成 UI 操作或只读证明。
 - **不要用 sleep 抢页面时机。** 触发动作直接挂 `--wait-text` 与 `--wait-timeout-ms`；请求结束、DOM 安静不等于目标状态已出现。瞬时状态先等正确文案出现，再立即断言与截图；不得先做其他探查再回来找瞬时文案。
 - 报告标题和用例标题写用户能判断的业务结果；session ID、selector、断言实现和视口尺寸放证据或元数据。只有视口本身是验收目标时才在标题里写尺寸。
 - 修复验收报告用 `report --summary '<测试说明>'` 在正文交代故障、修复方式、测试方干预、修复前后版本和 PASS 的范围；关联实际动作 ID 与代码或日志来源。代码机制写明是代码说明，只有正式证据才称实测；未采集的 commit/内部修复动作明确写缺口，不把工具版本当业务代码版本，也不把测试方换码重启说成原版本自动恢复。说明不改变原 FAIL/BLOCKED、断言或截图。

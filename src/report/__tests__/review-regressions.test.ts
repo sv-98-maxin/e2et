@@ -129,7 +129,7 @@ describe('204 API 起点不要求虚构响应正文', () => {
     const file = path.join(home, 'acceptance.json'); fs.writeFileSync(file, JSON.stringify(doc));
     const frozen = freezeAcceptance(readAcceptanceInput(file), traceDir(sid))!;
     writeSessionStart({ session_id: sid, env: 'default', tool_version: 'test', acceptance_sha256: frozen.sha256, acceptance_frozen_at: frozen.frozenAt });
-    appendTraceEvent(sid, { t: 'request', id: 'r1', method: 'POST', url: 'https://example.test/retry', path: '/retry', resource_type: 'Fetch', nav: 'n1', call_index: 1, ts: 1, finished: 2, status: 204, triggered_by: 'api', resp_headers: {} });
+    appendTraceEvent(sid, { t: 'request', id: 'r1', method: 'POST', url: 'https://example.test/retry', path: '/retry', resource_type: 'Fetch', nav: 'n1', call_index: 1, ts: 1, finished: 2, status: 204, triggered_by: 'api', mocked: false, mock_tracked: true, resp_headers: {} });
     appendTraceEvent(sid, { t: 'action', id: 'api', kind: 'execute', group: 'task', ts: 1, ts_end: 2, result: { ok: true }, requests: ['r1'] });
     appendTraceEvent(sid, { t: 'action', id: 'page', kind: 'open', group: 'task', ts: 3, ts_end: 4, result: { ok: true }, requests: [] });
     appendTraceEvent(sid, { t: 'assert', id: 'done', kind: 'text', group: 'task', check_id: 'done', after: 'page', ts: 5, actual: '完成', expect: { contains: '完成' }, pass: true, executed: true, context });

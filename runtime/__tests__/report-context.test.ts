@@ -64,8 +64,20 @@ async function replay(options: {
     provenance: { session_id: 'source', auth_source: 'imported', browser_source: 'managed', tool_version: 'test', generated_at: '2026-12-11T00:00:00Z', mocked: false },
     steps: [{ id: 'open', action: 'open', intent: '打开任务结果', trace_ref: 'a1', value: { literal: 'https://shell.test/' }, report_ref: { group }, checks }] };
   let report: ReportData | undefined;
+  const checkIds = checks.map(check => check.report_ref?.check_id).filter((id): id is string => typeof id === 'string');
+  const acceptance = {
+    sha256: 'a'.repeat(64), frozenAt: 1,
+    document: {
+      schemaVersion: 1 as const,
+      scenarios: [{
+        id: group, goal: '任务完成', trigger: { kind: 'ui' as const, action: 'open' as const }, source: { kind: 'user' as const, text: '任务完成' }, preconditions: [],
+        checks: checkIds.map(id => ({ id, role: id === 'done' || id === 'before' ? 'ui' as const : 'support' as const, expectation: id })),
+      }],
+    },
+  };
   await runTest(ir, { context, cdpEndpoint: 'ws://unused', fixtureDir: '',
     run: { id: 'run', mode: 'replay', status: 'PASS', env: 'default', toolVersion: 'test' },
+    acceptance,
     onReport: data => { report = data; } });
   expect(report).toBeDefined();
   const events = report!.cases[0]!.events!;
@@ -131,7 +143,7 @@ describe('Replay 每条 UI check 的文档身份', () => {
     expect(result.assertions[0]!.context).toEqual({ target_id: owner, frame_id: 'main', loader_id: 'first', nav: 'n1', stable: true });
     expect(result.assertions[1]!.context).toBeUndefined();
     expect(result.assertions[2]!.context).toEqual({ target_id: owner, frame_id: 'main', loader_id: 'second', nav: 'n2', stable: true });
-    expect(result.report.cases[0]!.verification!.ui).toEqual({ total: 2, passed: 1 });
+    expect(result.report.cases[0]!.verification!.ui).toEqual({ total: 2, passed: 2 });
   });
 });
 

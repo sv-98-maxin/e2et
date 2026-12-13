@@ -54,7 +54,10 @@ describe('MockInterceptor 诊断日志（A2）', () => {
     const intercepted: string[] = [];
     const cdp = new FakeCdp();
     try {
-      const mock = new MockInterceptor(cdp as any, (requestId) => intercepted.push(requestId));
+      const mock = new MockInterceptor(cdp as any, 'source', {
+        enabled: () => {}, disabled: () => {}, unknown: () => {},
+        decision: (_targetId, requestId, mocked) => { if (mocked) intercepted.push(requestId); },
+      });
       await mock.add({ path: '/api/save', status: 200, bodyBuffer: Buffer.from('{"mocked":true}') });
       cdp.emit('Fetch.requestPaused', pauseParams());
       await new Promise((r) => setTimeout(r, 50));
@@ -77,7 +80,7 @@ describe('MockInterceptor 诊断日志（A2）', () => {
       expect(all).not.toContain('stack');
       // fulfill 真实发生；既有 onIntercept 回调保留
       expect(cdp.calls.some((c) => c.method === 'Fetch.fulfillRequest' && c.params.requestId === 'fetch-1')).toBe(true);
-      expect(intercepted).toEqual(['fetch-1']);
+      expect(intercepted).toEqual(['net-1']);
       expect(mock.hasMocked()).toBe(true);
     } finally { restore(); }
   });

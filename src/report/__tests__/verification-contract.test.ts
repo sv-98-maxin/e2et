@@ -38,7 +38,7 @@ function coverage(doc: AcceptanceDocument, events: ReportEvent[], images: Report
 }
 function request(method = 'POST', status = 200): ReportEvent {
   return { id: 'r1', sequence: 1, type: 'observation', kind: 'request', actionId: 'api', group, status: 'pass',
-    actual: { method, path: '/tasks/retry', status, triggered_by: 'api' } };
+    actual: { method, path: '/tasks/retry', status, triggered_by: 'api', mocked: false, mock_tracked: true } };
 }
 
 describe('用户链路证据核销', () => {
@@ -205,7 +205,7 @@ describe('Source / Replay / merge 同一证据门禁', () => {
     const request = (id: string, method: string, route: string, actionId: string, ts: number, body: string) => appendTraceEvent(sid, {
       t: 'request', id, method, url: `https://example.test${route}`, path: route, nav: 'n1', call_index: 1, resource_type: 'Fetch',
       status: 200, started: ts, finished: ts + 1, ts, resp_headers: { 'content-type': 'application/json' },
-      triggered_by: actionId, resp_body_ref: storeTraceBody(sid, body, 'application/json').ref,
+      triggered_by: actionId, mocked: false, mock_tracked: true, resp_body_ref: storeTraceBody(sid, body, 'application/json').ref,
     });
     request('r1', 'POST', '/tasks/retry', 'api', 1, '{"data":{"accepted":true}}');
     appendTraceEvent(sid, { t: 'action', id: 'api', kind: 'execute', ts: 1, ts_end: 2, group, intent: 'API 触发重试', result: { ok: true }, requests: ['r1'] });

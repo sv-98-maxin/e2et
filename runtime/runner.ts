@@ -19,7 +19,7 @@ import { RequestTracker } from './request-tracker.js';
 import type { RequestRecord } from './request-tracker.js';
 import { buildReport, createReplayRun, collectApiRefs, toReportApi, type StepOutcome } from './report.js';
 import type { AcceptanceSnapshot, ReportData, ReportEvent, ReportImage, ReportRun } from './shared/report-model.js';
-import { samePageContext } from './shared/report-verification.js';
+import { UI_ASSERT_KINDS, samePageContext } from './shared/report-verification.js';
 import { resolveFrameObject } from './locator.js';
 import type { InputCommit } from './shared/types.js';
 import { PLAYWRIGHT_VERSION } from './shared/versions.js';
@@ -120,7 +120,7 @@ export async function runTest(ir: IRv2, opts: RunnerOptions): Promise<void> {
       const eventStart = events.length;
       try {
         if (dialogs.failed) throw dialogs.error;
-        const result = await executeStep(page, context, step, vctx, reqTracker, opts.fixtureDir, opts.timeout, hoverState, dialogs, (nextPage) => { page = nextPage; }, assertionResults, `${run.id}:${step.id}`, irSha256, record);
+        const result = await executeStep(page, context, step, vctx, reqTracker, opts.fixtureDir, opts.timeout, hoverState, dialogs, (nextPage) => { page = nextPage; }, assertionResults, images, `${run.id}:${step.id}`, irSha256, record);
         // action（如 switch_tab）返回新 page 时更新
         if (result.page && result.page !== page) {
           page = result.page;
@@ -140,7 +140,8 @@ export async function runTest(ir: IRv2, opts: RunnerOptions): Promise<void> {
         id: `${run.id}:${step.id}:request:${index}`, type: 'observation', kind: 'request', status: 'pass', actionId: request.actionId,
         group: step.report_ref?.group, startedAt: request.started, endedAt: request.finished,
         actual: { id: request.id, method: request.method, path: request.path, status: request.status, nav: request.nav, call_index: request.call_index,
-          started: request.started, finished: request.finished, failed: request.failed, triggered_by: request.actionId },
+          started: request.started, finished: request.finished, failed: request.failed, triggered_by: request.actionId,
+          ...(request.noBody === true ? { noBody: true } : {}), ...(request.loadingFailed ? { loadingFailed: request.loadingFailed } : {}) },
       }));
       let screenshot: string | undefined;
       let screenshotNotice: string | undefined;
@@ -171,7 +172,7 @@ export async function runTest(ir: IRv2, opts: RunnerOptions): Promise<void> {
         });
         images.push({
           id: imageId, eventId: event.id, actionId: event.actionId, sequence: event.sequence, src: screenshot,
-          phase: assertionResults.some(result => result.executed) ? 'after_checks' : 'after_action', startedAt: screenshotStartedAt, endedAt: screenshotEndedAt,
+          phase: 'completion', startedAt: screenshotStartedAt, endedAt: screenshotEndedAt,
         });
       } else if (screenshotNotice) {
         record({
@@ -282,6 +283,7 @@ async function executeStep(
   dialogs: DialogState,
   setPage: (page: Page) => void,
   assertionResults: AssertionResult[],
+  images: ReportImage[],
   actionId: string,
   irSha256: string,
   record: EventRecorder,
@@ -302,6 +304,21 @@ async function executeStep(
   let stepFailed = false;
   let waitRecorded = false;
   let commitsStarted = 0;
+  const recordedResults = new Set<AssertionResult>();
+  const recordAssertion = (result: AssertionResult): void => {
+    if (recordedResults.has(result)) return;
+    recordedResults.add(result);
+    record({
+      id: `${actionId}:check:${result.checkIndex}:${result.entryIndex}`,
+      type: result.type ?? 'assert', kind: result.kind, status: result.status ?? 'not_run',
+      actionId, checkId: result.checkId, group: result.group ?? step.report_ref?.group,
+      startedAt: result.startedAt, endedAt: result.endedAt, executed: result.executed,
+      expect: result.expect, resolvedExpected: result.resolvedExpected, actual: result.actual,
+      actualStatus: result.actualStatus, target: result.target, frame: result.frame, error: result.error,
+      evidence: { ...(result.evidence as object ?? {}), irRef: { irSha256, stepId: step.id, checkIndex: result.checkIndex, entryIndex: result.entryIndex } },
+      ...(result.context ? { context: result.context } : {}),
+    });
+  };
   const action = record({
     id: actionId, type: 'action', kind: step.action, status: 'error', executed: true,
     group: step.report_ref?.group, actionId, intent: step.intent, args: step.args, frame: step.frame,
@@ -416,6 +433,36 @@ async function executeStep(
         const frame = frames?.length ? await resolveFrameObject(currentPage, frames, Math.max(0, deadline - Date.now())) : undefined;
         const frameId = frame ? await reqTracker.resolveConsoleFrameId(currentPage, frame) : undefined;
         return reqTracker.pageContext(currentPage, frameId);
+      }, async (rows, _check, index) => {
+        rows.forEach(recordAssertion);
+        if (!rows.some(row => row.type !== 'capture' && (UI_ASSERT_KINDS as readonly string[]).includes(row.kind))) return;
+        const shotId = `${actionId}:check-shot:${index}`;
+        const startedAt = Date.now();
+        const contextsBefore = await reqTracker.pageContexts(currentPage);
+        if (currentPage.isClosed()) {
+          record({ id: shotId, type: 'screenshot', kind: 'screenshot', status: 'error', actionId, group: step.report_ref?.group,
+            executed: false, error: { message: '截图缺失：页面已关闭' } });
+          return;
+        }
+        let png: Buffer;
+        try {
+          try { png = await currentPage.screenshot({ type: 'png', fullPage: true }); }
+          catch { png = await currentPage.screenshot({ type: 'png' }); }
+        } catch (error) {
+          record({ id: shotId, type: 'screenshot', kind: 'screenshot', status: 'error', actionId, group: step.report_ref?.group,
+            executed: true, startedAt, endedAt: Date.now(), error: errorFact(error) });
+          return;
+        }
+        const endedAt = Date.now();
+        const contextsAfter = await reqTracker.pageContexts(currentPage);
+        const contexts = contextsBefore.map(context => ({ ...context, stable: samePageContext(context, contextsAfter.find(frame => frame.frame_id === context.frame_id)) }));
+        const imageId = `${shotId}:image`;
+        const event = record({
+          id: shotId, type: 'screenshot', kind: 'screenshot', status: 'pass', actionId, group: step.report_ref?.group, imageId,
+          executed: true, startedAt, endedAt, contexts, ...(contexts[0] ? { context: contexts[0] } : {}),
+        });
+        images.push({ id: imageId, eventId: event.id, actionId, sequence: event.sequence, src: 'data:image/png;base64,' + png.toString('base64'),
+          phase: 'after_checks', startedAt, endedAt });
       });
     }
 
@@ -434,18 +481,7 @@ async function executeStep(
       actionId, group: step.report_ref?.group, executed: false, actualStatus: 'not_collected',
     });
     if (!assertionResults.length) assertionResults.push(...notRunChecks(step.checks ?? []));
-    for (const result of assertionResults) {
-      record({
-        id: `${actionId}:check:${result.checkIndex}:${result.entryIndex}`,
-        type: result.type ?? 'assert', kind: result.kind, status: result.status ?? 'not_run',
-        actionId, checkId: result.checkId, group: result.group ?? step.report_ref?.group,
-        startedAt: result.startedAt, endedAt: result.endedAt, executed: result.executed,
-        expect: result.expect, resolvedExpected: result.resolvedExpected, actual: result.actual,
-        actualStatus: result.actualStatus, target: result.target, frame: result.frame, error: result.error,
-        evidence: { ...(result.evidence as object ?? {}), irRef: { irSha256, stepId: step.id, checkIndex: result.checkIndex, entryIndex: result.entryIndex } },
-        ...(result.context ? { context: result.context } : {}),
-      });
-    }
+    for (const result of assertionResults) recordAssertion(result);
     const cleanupErrors: unknown[] = [];
     for (const [index, commit] of inputCommits.entries()) {
       try { await commit.dispose(); } catch (error) {

@@ -60,6 +60,10 @@ export const reportClientCore = String.raw`
     const entry = coverage && coverage.scenarios.find(item => item.id === scenario.id);
     return entry && entry.checks.find(item => item.id === check.id);
   }
+  function verificationCheck(caseIndex, event) {
+    const checks = data.cases[caseIndex].verification && data.cases[caseIndex].verification.checks;
+    return Array.isArray(checks) ? checks.find(check => Array.isArray(check.eventIds) && check.eventIds.includes(event.id)) : undefined;
+  }
   function boundEvents(caseIndex, scenario, check) {
     const binding = checkCoverage(caseIndex, scenario, check);
     return allEvents[caseIndex].filter(event => event.type === 'assert' && event.group === scenario.id && (
@@ -140,6 +144,8 @@ export const reportClientCore = String.raw`
       node('span', 'small muted', verified.length ? 'UI已核销 ' + ui.passed + '/' + ui.total : 'UI证据未核销'),
       node('span', 'small muted', verified.length ? '辅助事实 ' + support.passed + '/' + support.total : '辅助事实未声明'));
     if (unknown && verified.length) get('coverage').append(node('span', 'small muted', unknown + ' 个用例UI证据未核销'));
+    const unfrozen = data.cases.filter(testCase => !testCase.acceptance).length;
+    if (unfrozen) get('coverage').append(node('span', 'small muted', '未冻结验收要求：' + unfrozen + ' 个用例未声明 acceptance，总报告不签发 PASS'));
     const events = allEvents.flat(), assertions = events.filter(event => event.type === 'assert');
     const executed = assertions.filter(event => event.executed === true && status(event) !== 'not_run');
     get('counts').textContent = '已执行断言 ' + executed.length + '/' + assertions.length + ' · ' + executed.filter(event => status(event) === 'pass').length + ' 通过 · UI操作 ' + events.filter(isUiAction).length + ' · 辅助执行 ' + events.filter(event => event.type === 'action' && !isUiAction(event)).length + ' · 截图 ' + events.filter(event => event.type === 'screenshot').length;

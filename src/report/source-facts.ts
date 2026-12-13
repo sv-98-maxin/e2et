@@ -130,6 +130,7 @@ export function buildSourceFacts(sessionId: string, trace: string, readImage: (f
           ? { method: raw.method, status: raw.status, sensitive: '敏感路径请求：已省略 URL、请求与响应内容' }
           : projectSourceRecord(raw) }
           : Object.hasOwn(raw, 'actual') ? { actual } : {}),
+      ...(raw.t === 'action' && raw.observe === true ? { observe: true } : {}),
       actualStatus: raw.path_status === 'missing' || record(actual) && actual.present === false ? 'missing'
         : error ? 'unavailable' : raw.t === 'action' || type === 'observation' || actual !== undefined ? 'present' : 'not_collected',
       ...(raw.evidence !== undefined ? { evidence: raw.evidence } : {}),
@@ -139,7 +140,7 @@ export function buildSourceFacts(sessionId: string, trace: string, readImage: (f
       ...(error ? { error } : {}),
       ...(record(raw.execute_result) && raw.execute_result._truncated === true || raw.truncated === true ? { truncated: true } : {}),
     });
-    if (type === 'screenshot') addImage(event, raw.path, raw.phase === 'after_action' || raw.phase === 'after_checks' ? raw.phase : undefined);
+    if (type === 'screenshot') addImage(event, raw.path, raw.phase === 'after_action' || raw.phase === 'after_checks' || raw.phase === 'completion' ? raw.phase : undefined);
     append(event);
     if (raw.t === 'action' && (raw.screenshot_path !== undefined || raw.screenshot_error !== undefined)) {
       const shot = safe({ id: `${id}:screenshot`, sequence: line * 2 + 1, type: 'screenshot', kind: 'screenshot',

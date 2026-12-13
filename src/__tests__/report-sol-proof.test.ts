@@ -3,6 +3,8 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { appendTraceEvent, ensurePrivateDir, storeTraceBody } from '../daemon/trace.js';
+import { traceDir } from '../daemon/session-meta.js';
+import { freezeAcceptance, readAcceptanceInput } from '../report/acceptance.js';
 import { dispatch } from '../cli/router.js';
 import { renderReportHtml, type ReportData } from '../shared/report-render.js';
 import { buildReport, type StepOutcome } from '../../runtime/report.js';
@@ -51,10 +53,15 @@ describe('report 真实判定回归（review-r2 反例）', () => {
     fs.rmSync(home, { recursive: true, force: true });
   });
 
-  function sid(): string {
+  function sid(document?: unknown): string {
     seq++;
     const id = `sol-${seq}`;
-    appendTraceEvent(id, { t: 'session', env: 'pre', tool_version: 'test' });
+    if (document) {
+      const file = path.join(home, `${id}-acceptance.json`);
+      fs.writeFileSync(file, JSON.stringify(document));
+      const frozen = freezeAcceptance(readAcceptanceInput(file), traceDir(id))!;
+      appendTraceEvent(id, { t: 'session', env: 'pre', tool_version: 'test', acceptance_sha256: frozen.sha256, acceptance_frozen_at: frozen.frozenAt });
+    } else appendTraceEvent(id, { t: 'session', env: 'pre', tool_version: 'test' });
     appendTraceEvent(id, { t: 'navigation', nav: 'n1', to: 'https://example.test/' });
     return id;
   }
@@ -169,8 +176,7 @@ describe('report 真实判定回归（review-r2 反例）', () => {
     const plan = path.join(home, 'plan.json');
     fs.writeFileSync(plan, JSON.stringify(['A', 'B']));
     const { json, html } = await report(id, ['--plan', plan]);
-    // B 有 assert 通过且完成态截图 → 不该报「未执行」
-    expect(json.conclusion).toBe('PASS');
+    expect(json.conclusion).toBe('BLOCKED');
     // B 不被报「未执行」
     const directory = renderDom(json).el('scenarios').querySelectorAll('.scenario');
     const entry = (name: string) => directory.find(item => item.textContent.startsWith(name) || item.textContent.includes(name))!;
@@ -314,11 +320,12 @@ describe('report 真实判定回归（review-r2 反例）', () => {
 
   // finding 8: page screenshot --group 完成态截图优先
   it('page screenshot --group 完成态截图优先于自动截图', async () => {
-    const id = sid();
+    const id = sid({ schemaVersion: 1, scenarios: [{ id: 'A', goal: '完成', trigger: { kind: 'ui', action: 'fill' },
+      source: { kind: 'user', text: '完成' }, preconditions: [], checks: [{ id: 'done', role: 'ui', expectation: '完成' }] }] });
     const context = { target_id: 'page', frame_id: 'main', loader_id: 'document', nav: 'n1' };
     const auto = shot(id, 'auto');
     appendTraceEvent(id, { t: 'action', id: 'a1', ts: 1, ts_end: 2, kind: 'fill', intent: '输入', group: 'A', result: { ok: true }, requests: [], screenshot_path: auto });
-    appendTraceEvent(id, { t: 'assert', after: 'a1', kind: 'absent', expect: 'css=.tip', actual: { resolved: false }, pass: true, evidence: [], context });
+    appendTraceEvent(id, { t: 'assert', after: 'a1', group: 'A', kind: 'absent', check_id: 'done', expect: 'css=.tip', actual: { resolved: false }, pass: true, evidence: [], context });
     const completion = shot(id, 'done');
     appendTraceEvent(id, { t: 'screenshot', after: 'a1', group: 'A', path: completion, context });
     const { json } = await report(id);

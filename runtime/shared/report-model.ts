@@ -35,6 +35,16 @@ export interface ReportVerification {
   support: { total: number; passed: number };
   missing: string[];
   triggers: Array<{ group: string; kind?: 'ui' | 'api'; status: 'pass' | 'unverified'; actionIds: string[] }>;
+  checks?: ReportVerificationCheck[];
+}
+
+export interface ReportVerificationCheck {
+  id: string;
+  role?: 'ui' | 'support';
+  status: AcceptanceCheckCoverage['status'];
+  eventIds: string[];
+  imageIds?: string[];
+  missing?: string[];
 }
 
 export interface ReportStepApi {
@@ -52,6 +62,8 @@ export interface ReportStepApi {
   nav?: string;
   callIndex?: number;
   time?: string;
+  mocked?: boolean;
+  mockTracked?: boolean;
 }
 
 export interface ReportStep {
@@ -130,6 +142,7 @@ export interface ReportEvent {
   imageId?: string;
   redacted?: boolean;
   truncated?: boolean;
+  observe?: boolean;
 }
 
 export interface ReportPageContext {
@@ -146,7 +159,7 @@ export interface ReportImage {
   actionId?: string;
   sequence: number;
   src: string;
-  phase?: 'after_action' | 'after_checks';
+  phase?: 'after_action' | 'after_checks' | 'completion';
   startedAt?: number;
   endedAt?: number;
   width?: number;

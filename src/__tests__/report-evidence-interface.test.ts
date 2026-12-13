@@ -77,6 +77,20 @@ describe('报告证据与结果范围 UI 合同', () => {
       expect(renderDom(data).el('coverage').textContent).toContain('验收结论 BLOCKED');
     }
   });
+  it('无 acceptance 导致总 BLOCKED 时明确说明验收要求未冻结', () => {
+    const { data, testCase } = report();
+    delete (testCase as { acceptance?: unknown }).acceptance;
+    data.result = 'BLOCKED'; testCase.result = 'BLOCKED';
+    testCase.sessionResult = 'PASS';
+    testCase.run = { id: 'test', mode: 'source', status: 'PASS', env: 'default', toolVersion: 'test' };
+    testCase.verification = { ...testCase.verification!, scope: 'observed', result: 'PASS' };
+    const dom = renderDom(data);
+    expect(dom.el('execution').textContent).toContain('原始执行结果 PASS');
+    expect(dom.el('coverage').textContent).toContain('验收结论 BLOCKED');
+    expect(dom.el('coverage').textContent).toContain('UI已核销 1/1');
+    expect(dom.el('coverage').textContent).toContain('未冻结验收要求');
+    expect(dom.el('case-conclusion').textContent).toContain('未冻结验收要求');
+  });
   it('验收结论、原始执行、UI 核销与辅助事实分别计数，不把脚本叫业务动作', () => {
     const { data } = report(), dom = renderDom(data);
     expect(dom.el('execution').textContent).toContain('原始执行结果 PASS');
@@ -167,7 +181,7 @@ describe('报告证据与结果范围 UI 合同', () => {
     const row = select(dom, 'stock-ui'); dom.el('evidence-image').click();
     expect(row.dataset.state).toBe('unverified');
     const primary = dom.el('evidence-panel').querySelector('.evidence-primary')!;
-    expect(primary.textContent).toContain('独立证据缺失');
+    expect(primary.textContent).toContain('没有关联到核销截图');
     expect(primary.querySelectorAll('img')).toHaveLength(0);
     const associated = dom.el('evidence-panel').querySelector('.evidence-associated')!;
     expect(associated.textContent).toContain('关联画面');
@@ -175,6 +189,45 @@ describe('报告证据与结果范围 UI 合同', () => {
     expect(associated.textContent).toContain('不计入UI核销');
     expect(JSON.stringify(data)).toBe(original);
     expect(dom.payload.cases[0].images).toEqual(data.cases[0].images);
+  });
+
+  it('未声明 acceptance 的 UI 项已有截图时默认展开关联画面，原 BLOCKED 和核销缺口不变', () => {
+    const { data, testCase, verification } = report();
+    delete testCase.acceptance; delete testCase.acceptanceCoverage;
+    data.result = 'BLOCKED'; testCase.result = 'BLOCKED';
+    verification.result = 'BLOCKED'; verification.scope = 'observed'; verification.ui.passed = 0;
+    verification.missing = ['断言之后缺少有效UI动作截图'];
+    const original = JSON.stringify(data), dom = renderDom(data);
+    dom.el('checks').querySelectorAll('.check').find(row => row.dataset.eventId === 'ui')!.click();
+    dom.el('evidence-image').click();
+    const panel = dom.el('evidence-panel'), associated = panel.querySelector('.evidence-associated')!;
+    expect(associated.open).toBe(true);
+    expect(associated.querySelectorAll('img')).toHaveLength(1);
+    expect(associated.textContent).toContain('不计入UI核销');
+    expect(panel.querySelector('.evidence-primary')!.textContent).toContain('截图已采集');
+    expect(panel.querySelector('.evidence-primary')!.querySelectorAll('img')).toHaveLength(0);
+    expect(dom.el('coverage').textContent).toContain('验收结论 BLOCKED');
+    expect(dom.el('coverage').textContent).toContain('UI已核销 0/1');
+    expect(JSON.stringify(data)).toBe(original);
+    expect(dom.payload.cases[0].verification).toEqual(verification);
+  });
+
+  it('已核销独立截图仍是主证据，额外关联画面保持折叠', () => {
+    const { data } = report(), dom = renderDom(data);
+    select(dom, 'stock-ui'); dom.el('evidence-image').click();
+    const panel = dom.el('evidence-panel');
+    expect(panel.querySelector('.evidence-primary')!.querySelector('img')!.src).toBe(UI_IMAGE);
+    expect(panel.querySelector('.evidence-associated')!.open).toBe(false);
+    expect(panel.querySelector('.evidence-primary')!.textContent).not.toContain('截图已采集');
+  });
+
+  it('没有任何已采集图片时不生成关联画面或声称截图已采集', () => {
+    const { data, testCase, ui } = report(); testCase.images = []; ui.imageIds = [];
+    const dom = renderDom(data); select(dom, 'stock-ui'); dom.el('evidence-image').click();
+    const panel = dom.el('evidence-panel');
+    expect(panel.querySelector('.evidence-associated')).toBeNull();
+    expect(panel.textContent).not.toContain('截图已采集');
+    expect(panel.textContent).toContain('UI独立证据缺失');
   });
 
   it.each([0, false, null])('脚本/data 辅助项默认展示来源动作、返回与实际 %s，不塞截图', value => {

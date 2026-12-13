@@ -50,6 +50,9 @@ interface RequestHop {
   /** onLoadingFinished 时立即发起的 getResponseBody promise（与 postData 同模式） */
   responseBody?: Promise<{ body?: string; base64Encoded?: boolean } | null>;
   response?: ResponseData;
+  mocked?: boolean;
+  mockDecision?: 'mocked' | 'real';
+  mockUnknown?: boolean;
 }
 
 type ResponseBodyMode = 'fetch' | 'unavailable' | 'none';
@@ -164,6 +167,7 @@ export interface RequestSummary {
   /** 安全响应头（小写名）与实际被改写头名；header 断言只认未改写证据。 */
   resp_headers?: Record<string, string>;
   resp_headers_redacted?: string[];
+  mocked?: boolean;
 }
 
 /** 显式 API 等待命中请求的终端失败（loadingFailed）。daemon 映射为 WAIT_API_FAILED。 */
@@ -253,6 +257,8 @@ export class NetworkTrace {
   private inflight = new Map<string, RequestHop>();
   private callIndexes = new Map<string, number>();
   private summaries = new Map<string, RequestSummary>();
+  private mockPending = new Map<string, 'mocked' | 'real'>();
+  private mockWindows = new Map<string, Array<{ from: number; to?: number }>>();
   /** rID -> terminal/detach/redirect 终态时间；等待只看这个账本。 */
   private settledAt = new Map<string, number>();
   private completionListeners = new Set<() => void>();
@@ -700,6 +706,8 @@ export class NetworkTrace {
     const createsEntity = (this.activeAction && this.activeAction.targetId === ownerTargetId && this.activeAction.creates && this.activeAction.creates.path === path)
       ? this.activeAction.creates.entity
       : undefined;
+    const mockPending = this.mockPending.get(key);
+    if (mockPending) this.mockPending.delete(key);
     const hop: RequestHop = {
       id,
       targetId: ownerTargetId,
@@ -714,6 +722,8 @@ export class NetworkTrace {
       started: eventTime(params.wallTime),
       triggeredBy,
       mainDocument,
+      ...(mockPending === 'mocked' ? { mocked: true } : {}),
+      ...(mockPending ? { mockDecision: mockPending } : {}),
       ...(createsEntity ? { creates: createsEntity } : {}),
       ...(request.postData === undefined && request.hasPostData ? {
         postData: settleWithin(
@@ -727,6 +737,7 @@ export class NetworkTrace {
     this.summaries.set(id, {
       id, path, nav, call_index: callIndex, target_id: ownerTargetId,
       url: safeUrl.value, url_redacted: safeUrl.redacted,
+      mocked: hop.mocked === true,
     });
     if (triggeredBy && this.activeAction?.id === triggeredBy) {
       const waitIndex = previous ? this.activeAction.waitRequestIds.indexOf(previous.id) : -1;
@@ -953,6 +964,7 @@ export class NetworkTrace {
       ...(failed ? { failed } : {}),
     });
     const safeUrl = redactUrlWithEvidence(hop.request.url);
+    const mockSource = this.mockSource(hop, finished);
     appendTraceEvent(this.sessionId, {
       t: 'request',
       id: hop.id,
@@ -969,7 +981,8 @@ export class NetworkTrace {
       finished,
       status: hop.response?.status,
       failed,
-      mocked: false,
+      mocked: mockSource === 'mocked',
+      mock_tracked: mockSource !== 'unknown',
       triggered_by: hop.triggeredBy,
       req_headers: redactHeaders(hop.request.headers),
       resp_headers: redactHeaders(hop.response?.headers),
@@ -1159,6 +1172,63 @@ export class NetworkTrace {
   /** 最近一个 finishAction 的 action id;无 action 返回 null。 */
   getLastFinishedActionId(): string | null {
     return this.lastFinishedActionId;
+  }
+
+  markMockEnabled(targetId: string, enabled: boolean): void {
+    if (!targetId) return;
+    const now = Date.now();
+    const windows = this.mockWindows.get(targetId) ?? [];
+    if (enabled) {
+      if (!windows.some(window => window.to === undefined)) windows.push({ from: now });
+    } else {
+      const open = windows.find(window => window.to === undefined);
+      if (open) open.to = now;
+    }
+    this.mockWindows.set(targetId, windows);
+  }
+
+  markMocked(targetId: string, networkRequestId: string): void {
+    this.markMockDecision(targetId, networkRequestId, 'mocked');
+  }
+
+  markMockSeen(targetId: string, networkRequestId: string): void {
+    this.markMockDecision(targetId, networkRequestId, 'real');
+  }
+
+  markMockUnknown(targetId: string): void {
+    if (!targetId) return;
+    for (const hop of this.inflight.values()) {
+      if (hop.transportTargetId !== targetId) continue;
+      if (hop.mockDecision) continue;
+      hop.mockUnknown = true;
+    }
+  }
+
+  private markMockDecision(targetId: string, networkRequestId: string, decision: 'mocked' | 'real'): void {
+    if (!targetId || !networkRequestId) return;
+    const key = compositeKey(targetId, networkRequestId);
+    let applied = false;
+    for (const hop of this.inflight.values()) {
+      if (hop.transportTargetId !== targetId || hop.cdpRequestId !== networkRequestId) continue;
+      hop.mockDecision = decision;
+      hop.mockUnknown = false;
+      if (decision === 'mocked') {
+        hop.mocked = true;
+        const summary = this.summaries.get(hop.id);
+        if (summary) summary.mocked = true;
+      }
+      applied = true;
+    }
+    if (applied) this.mockPending.delete(key);
+    else this.mockPending.set(key, decision);
+  }
+
+  private mockSource(hop: RequestHop, finished: number): 'mocked' | 'real' | 'unknown' {
+    if (hop.mockDecision) return hop.mockDecision;
+    if (hop.mocked) return 'mocked';
+    if (hop.mockUnknown) return 'unknown';
+    const windows = this.mockWindows.get(hop.transportTargetId) ?? [];
+    return windows.some(window => hop.started < (window.to ?? Infinity) && finished >= window.from) ? 'unknown' : 'real';
   }
 
   getLastFinishedActionGroup(): string | undefined {

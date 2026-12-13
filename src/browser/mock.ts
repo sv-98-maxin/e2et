@@ -21,6 +21,13 @@ interface MockRule {
   contentType: string;
 }
 
+export interface MockSourceObserver {
+  enabled(targetId: string): void;
+  disabled(targetId: string): void;
+  decision(targetId: string, networkId: string, mocked: boolean): void;
+  unknown(targetId: string): void;
+}
+
 export class MockInterceptor {
   private rules = new Map<string, MockRule>();
   private enabled = false;
@@ -28,14 +35,12 @@ export class MockInterceptor {
   private offHandler: (() => void) | null = null;
   /** call_index 计数:nav+path → 当前已观察到的请求数(用于 --call-index 校验) */
   private callCounts = new Map<string, number>();
-  /** 被拦截的请求 ID 集合，用于通知 NetworkTrace 不要标记为 failed */
   private interceptedRequests = new Set<string>();
-  /** 通知 NetworkTrace 某个请求被 mock 拦截 */
-  private onIntercept?: (requestId: string) => void;
-
-  constructor(private readonly cdp: CdpSession, onIntercept?: (requestId: string) => void) {
-    this.onIntercept = onIntercept;
-  }
+  constructor(
+    private readonly cdp: CdpSession,
+    private readonly targetId: string = '__source__',
+    private readonly observer?: MockSourceObserver,
+  ) {}
 
   /** 是否已注册过 mock(供 session_end.mocked) */
   hasMocked(): boolean { return this.mocked; }
@@ -53,6 +58,7 @@ export class MockInterceptor {
         patterns: [{ requestStage: 'Request', urlPattern: '*' }],
       });
       this.enabled = true;
+      this.observer?.enabled(this.targetId);
       this.offHandler = this.cdp.on('Fetch.requestPaused', (params: any) => {
         void this.handlePaused(params);
       });
@@ -88,7 +94,10 @@ export class MockInterceptor {
     if (this.offHandler) { this.offHandler(); this.offHandler = null; }
     if (this.enabled) {
       this.enabled = false;
-      await this.cdp.send('Fetch.disable').catch(() => {});
+      try {
+        await this.cdp.send('Fetch.disable');
+        this.observer?.disabled(this.targetId);
+      } catch {}
     }
     if (this.rules.size > 0) this.rules.clear();
   }
@@ -126,6 +135,10 @@ export class MockInterceptor {
     if (!rule || (rule.callIndex !== undefined && rule.callIndex !== counter)) {
       // 不拦截,放行
       process.stderr.write(`[mock] No rule match, continue: cdpId=${cdpId} path=${path}\n`);
+      if (!isPreflight) {
+        if (networkId) this.observer?.decision(this.targetId, networkId, false);
+        else this.observer?.unknown(this.targetId);
+      }
       await this.cdp.send('Fetch.continueRequest', { requestId: cdpId }).catch(() => {});
       return;
     }
@@ -146,6 +159,10 @@ export class MockInterceptor {
       }
     }
     const body = isPreflight ? '' : rule.bodyBuffer.toString('base64');
+    if (!isPreflight) {
+      if (networkId) this.observer?.decision(this.targetId, networkId, true);
+      else this.observer?.unknown(this.targetId);
+    }
     // fulfill 开始阶段(诊断 status 与实际 responseCode 一致)
     process.stderr.write(`[mock] fulfill START: cdpId=${cdpId} networkId=${networkId} method=${method} path=${path} origin=${origin} status=${status}\n`);
     try {
@@ -160,7 +177,6 @@ export class MockInterceptor {
       process.stderr.write(`[mock] fulfill ACK: cdpId=${cdpId} networkId=${networkId} path=${path} status=${status}\n`);
       // 通知 NetworkTrace 这个请求被 mock 拦截了
       this.interceptedRequests.add(cdpId);
-      if (this.onIntercept) this.onIntercept(cdpId);
     } catch (e) {
       // fulfill 失败阶段:只记 error message,不记 stack
       process.stderr.write(`[mock] fulfill FAILED: cdpId=${cdpId} networkId=${networkId} path=${path} status=${status} error=${e instanceof Error ? e.message : String(e)}\n`);
