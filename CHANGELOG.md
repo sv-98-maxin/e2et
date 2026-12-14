@@ -3,7 +3,7 @@
 ## Unreleased
 
 - Redesign native reports with compact status counts, a segmented progress bar, a narrow case/scenario navigator, and a checklist beside its evidence. Counts and filters use the same per-check verification state, including declared checks without execution records.
-- Collapse passing checks, open failures first, and keep screenshots, typed expected/actual comparisons, string differences, diagnostics, and replay in the evidence panel. Add checklist search, keyboard navigation, complete Markdown copying, and responsive list/evidence tabs.
+- Collapse passing checks, open failures first, and show screenshots, typed expected/actual comparisons, string differences, and diagnostics in the evidence panel. Open full-flow replay in a dedicated view with the player and run steps. Add checklist search, keyboard navigation, complete Markdown copying, and responsive list/evidence tabs.
 
 ## 0.5.0
 

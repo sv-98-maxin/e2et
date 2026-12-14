@@ -128,18 +128,40 @@ describe('报告布局数据与交互反例', () => {
     expect(dom.el('evidence-panel').textContent).not.toContain('第二个失败');
   });
 
-  it('回放作为证据 tab 打开时，清单仍可见且 tab 选中状态一致', () => {
-    const current = testCase('回放', [assertion('e1', 'fail', 0, 1)]);
+  it('全流程回放独占视图，退出后恢复原检查和证据标签', () => {
+    const current = testCase('回放', [assertion('e1', 'fail', 0, 1), assertion('e2', 'fail', 3, 2)]);
     const image = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M8AAAMBAQDJ/pLvAAAAAElFTkSuQmCC';
     current.flow = { startedAt: 1, endedAt: 2, frames: [{ src: image, startedAt: 1 }, { src: image, startedAt: 2 }] };
     const dom = renderDom(report([current]));
-    dom.el('evidence-tab-replay').click();
-    expect(dom.el('check-workspace').hidden).toBe(false);
-    expect(dom.el('replay-section').hidden).toBe(false);
-    expect(dom.el('evidence-tab-replay').getAttribute('aria-selected')).toBe('true');
-    expect(dom.el('evidence-tab-compare').getAttribute('aria-selected')).toBe('false');
-    dom.el('evidence-tab-compare').click();
-    expect(dom.el('replay-section').hidden).toBe(true);
-    expect(dom.el('evidence-panel').textContent).toContain('0');
+    const replay = dom.el('replay-section'), opener = dom.el('flow-replay');
+    expect(dom.el('center').contains(replay)).toBe(false);
+    expect(dom.el('evidence-tabs').querySelector('[aria-controls="replay-section"]')).toBeNull();
+    dom.el('evidence-tab-raw').click();
+    const selected = dom.el('checks').querySelector('.selected'), raw = dom.el('evidence-panel').querySelector('.raw-json');
+    expect(raw?.textContent).toContain('"id": "e1"');
+
+    opener.click();
+    expect(dom.el('report-view').hidden).toBe(true);
+    expect(replay.hidden).toBe(false);
+    expect(dom.el('replay-case-name').textContent).toBe('回放');
+    expect(opener.getAttribute('aria-expanded')).toBe('true');
+    expect(dom.document.activeElement).toBe(dom.el('replay-title'));
+    dom.document.dispatch('keydown', { target: dom.el('replay-title'), key: 'j' });
+    expect(dom.el('checks').querySelector('.selected')).toBe(selected);
+
+    dom.el('replay-play').click();
+    dom.el('close-replay').click();
+    expect(replay.hidden).toBe(true);
+    expect(dom.el('report-view').hidden).toBe(false);
+    expect(dom.pendingTimers()).toBe(0);
+    expect(dom.el('evidence-tab-raw').getAttribute('aria-selected')).toBe('true');
+    expect(dom.el('evidence-panel').querySelector('.raw-json')).toBe(raw);
+    expect(opener.getAttribute('aria-expanded')).toBe('false');
+    expect(dom.document.activeElement).toBe(opener);
+
+    opener.click();
+    dom.document.dispatch('keydown', { target: dom.el('replay-title'), key: 'Escape', preventDefault() {} });
+    expect(replay.hidden).toBe(true);
+    expect(dom.el('report-view').hidden).toBe(false);
   });
 });

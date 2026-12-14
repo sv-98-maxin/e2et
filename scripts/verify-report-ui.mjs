@@ -67,8 +67,8 @@ const document = { schemaVersion: 1, scenarios: [
   scenario('r5', '报告主题、回放、截图与关闭控件可用', [
     ui('r5-theme-default', '默认是浅色主题', '打开报告后读取页面背景的真实计算样式。', '页面背景为浅色 rgb(255, 255, 255)'),
     ui('r5-theme', '切换主题生效', '点击主题按钮后读取页面背景计算样式与按钮文本。', '页面背景变为深色 rgb(13, 17, 23) 且按钮文本为 浅色'),
-    ui('r5-replay', '打开全流程回放', '点击全流程回放按钮，读取回放区、标题与章节。', '回放区可见，标题为当前用例名且章节数大于 0'),
-    ui('r5-close', '关闭回放回到清单', '点击返回验收清单按钮，读取回放区与清单可见性。', '回放区隐藏，清单工作区可见'),
+    ui('r5-replay', '打开独立的全流程回放', '点击全流程回放，核对视图切换、用例名与步骤。', '独立回放视图可见，当前用例名与步骤正确，报告主体隐藏'),
+    ui('r5-close', '关闭回放回到报告', '点击返回报告，核对回放区与清单可见性。', '回放区隐藏，清单工作区可见'),
     ui('r5-media', '证据截图可查看', '点击第一项验收项后切到页面截图证据。', '证据区出现截图图片'),
     ui('r5-media-load', '截图真实加载', '读取证据区图片的自然宽度。', '图片自然宽度大于 0'),
     ui('r5-media-open', '图片预览可打开', '点击证据区截图图片，读取预览对话框。', '预览对话框可见'),
@@ -272,7 +272,9 @@ export async function verifyReportUi({ invoke, workRoot, artifacts, fileSha, rea
     await element('r5-theme', 'r5', 'css=#theme', 'text', '== "浅色"');
     await shot('r5-theme', 'r5');
     await click('r5-replay-click', 'r5', 'css=#flow-replay');
-    await visibility('r5-replay', 'r5', 'css=#replay-section', 'visible');
+    await element('r5-replay', 'r5', 'css=#evidence-tabs [aria-controls="replay-section"]', 'count', '== 0');
+    await visibility('r5-replay', 'r5', 'css=#report-view', 'hidden');
+    await visibility('r5-replay', 'r5', 'css=body > #replay-section', 'visible');
     await element('r5-replay', 'r5', 'css=#replay-case-name', 'text', `== ${JSON.stringify(products.sourceCaseName)}`);
     await element('r5-replay', 'r5', 'css=#replay-chapters .chapter', 'count', '> 0');
     await shot('r5-replay', 'r5');

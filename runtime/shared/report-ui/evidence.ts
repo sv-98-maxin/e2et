@@ -166,9 +166,6 @@ export const reportClientEvidence = String.raw`
   }
   function renderReplay() {
     const video = caseVideo(currentCase), images = video ? [] : caseImages(currentCase);
-    const flowReplayBtn = get('flow-replay'); if (flowReplayBtn) flowReplayBtn.disabled = !video && images.length < 2;
-    if (flowReplayBtn) flowReplayBtn.title = video ? '只回放当前选中的用例' : images.length < 2 ? '至少需要两帧有效截图，当前用例不能回放' : '只回放当前选中的用例';
-    if (flowReplayBtn) flowReplayBtn.setAttribute('aria-expanded', 'true');
     replayFrames = images; replayIndex = 0; replayPosition = 0; buildReplayTimes();
     const player = node('div', 'replay'); player.setAttribute('id', 'player');
     const stage = node('div', 'replay-stage');
@@ -201,8 +198,9 @@ export const reportClientEvidence = String.raw`
       if (record(data.cases[currentCase].flow).truncated) player.append(node('p', 'alert', '回放不完整：录制达到帧数上限。'));
     }
     get('player-home').replaceChildren(player);
-    const chapters = get('replay-chapters'); chapters.replaceChildren();
-    chapterEvents(currentCase).forEach((event, index) => chapters.append(replayChapter(event, index)));
+    const chapters = chapterEvents(currentCase);
+    get('replay-chapter-panel').hidden = !chapters.length;
+    get('replay-chapters').replaceChildren(...chapters.map(replayChapter));
     if (video) paintVideoChapter(); else renderReplayFrame(0);
   }
 `;

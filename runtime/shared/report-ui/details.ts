@@ -22,7 +22,7 @@ export const reportClientDetails = String.raw`
       context.push(copyButton, copyTarget);
     }
     get('evidence-context').replaceChildren(...context);
-    ['compare', 'api', 'image', 'raw', 'replay'].forEach(name => { get(name === 'image' ? 'evidence-image' : 'evidence-tab-' + name).setAttribute('aria-selected', String(name === tab)); });
+    ['compare', 'api', 'image', 'raw'].forEach(name => { get(name === 'image' ? 'evidence-image' : 'evidence-tab-' + name).setAttribute('aria-selected', String(name === tab)); });
     get('evidence-tab-api').hidden = !entryIsApi(entry);
     get('evidence-image').hidden = entryRole(entry) === 'support' || entryIsApi(entry) && entryRole(entry) !== 'ui';
     get('evidence-panel').setAttribute('aria-labelledby', tab === 'image' ? 'evidence-image' : 'evidence-tab-' + tab);
@@ -66,8 +66,8 @@ export const reportClientDetails = String.raw`
     if (entryRole(entry) === 'support' || tab === 'api') renderSourceActions(entry, root, true);
   }
   function renderEmptyEvidence() {
-    stopReplay(); selectedEvidence = undefined; selectedCheck = undefined;
-    get('replay-section').hidden = true; get('evidence-tabs').hidden = true; get('evidence-context').hidden = false; get('evidence-panel').hidden = false;
+    selectedEvidence = undefined; selectedCheck = undefined;
+    get('evidence-tabs').hidden = true;
     get('evidence-context').replaceChildren(node('h3', '', '选择一项验收结果'), node('p', 'evidence-sub', '点击验收清单中的任意一项，查看详情。'));
     get('evidence-panel').replaceChildren(node('p', 'empty', '当前没有选中的验收项。'));
     renderDiagnoses(data.cases[currentCase]); showWorkspacePanel('checks');

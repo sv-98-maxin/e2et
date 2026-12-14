@@ -1,14 +1,11 @@
 export const reportClientActions = String.raw`
-  let evidenceTab = 'compare';
   function showWorkspacePanel(panel) {
     document.documentElement.dataset.workspacePanel = panel;
     get('workspace-tab-checks').setAttribute('aria-selected', String(panel === 'checks'));
     get('workspace-tab-evidence').setAttribute('aria-selected', String(panel === 'evidence'));
   }
   function selectEvidence(entry) {
-    stopReplay(); showReportView('checks');
     selectedEvidence = entry;
-    evidenceTab = entryIsApi(entry) ? 'api' : 'compare';
     selectedCheck = entryKey(entry);
     checkRows.forEach(row => {
       const isSelected = row.dataset.key === selectedCheck;
@@ -20,7 +17,8 @@ export const reportClientActions = String.raw`
     if (group && passExpanded) { group.setAttribute('aria-expanded', 'true'); group.textContent = group.textContent.replace('▸', '▾'); }
     get('scenarios').querySelectorAll('.scenario').forEach(item => item.setAttribute('aria-current', String(Number(item.dataset.index) === scopes.indexOf(entry.scope))));
     get('evidence-tabs').hidden = false;
-    renderEvidence(entry, evidenceTab); renderDiagnoses(data.cases[currentCase], entry); showWorkspacePanel('evidence');
+    renderEvidence(entry, entryIsApi(entry) ? 'api' : 'compare');
+    renderDiagnoses(data.cases[currentCase], entry); showWorkspacePanel('evidence');
   }
   function selectScope(index) {
     const scope = scopes[index];
@@ -31,7 +29,7 @@ export const reportClientActions = String.raw`
     } else renderEmptyEvidence();
   }
   function selectCase(caseIndex) {
-    stopReplay(); currentCase = caseIndex; selectedCheck = undefined; selectedEvidence = undefined;
+    currentCase = caseIndex; selectedCheck = undefined; selectedEvidence = undefined;
     statFilter = 'all'; checkQuery = ''; passExpanded = false; get('search').value = '';
     get('cases').querySelectorAll('.case-row').forEach(row => row.setAttribute('aria-current', String(Number(row.dataset.case) === caseIndex)));
     renderDirectory();
@@ -39,16 +37,7 @@ export const reportClientActions = String.raw`
     renderContext(scope);
     renderSteps({ caseIndex, events: allEvents[caseIndex], allEvents: allEvents[caseIndex] });
     setReplayGate(caseIndex);
-    renderChecks(scope); showReportView('checks');
-  }
-  function showReportView(view) {
-    const replay = view === 'replay';
-    get('replay-section').hidden = !replay;
-    get('evidence-panel').hidden = replay; get('evidence-context').hidden = replay;
-    if (replay) { get('diagnoses').hidden = true; get('evidence-tabs').hidden = false; showWorkspacePanel('evidence'); }
-    else renderDiagnoses(data.cases[currentCase], selectedEvidence);
-    ['compare', 'api', 'image', 'raw', 'replay'].forEach(tab => get(tab === 'image' ? 'evidence-image' : 'evidence-tab-' + tab).setAttribute('aria-selected', String(tab === (replay ? 'replay' : evidenceTab))));
-    get('flow-replay').setAttribute('aria-expanded', String(replay));
+    renderChecks(scope);
   }
   const replayRaf = callback => typeof requestAnimationFrame === 'function' ? requestAnimationFrame(callback) : setTimeout(callback, 16);
   const replayCancelRaf = id => typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame(id) : clearTimeout(id);
@@ -58,8 +47,7 @@ export const reportClientActions = String.raw`
   function setReplayGate(caseIndex) {
     const usable = caseVideo(caseIndex) || caseImages(caseIndex).length >= 2;
     const control = get('flow-replay'); control.disabled = !usable; control.hidden = !usable;
-    control.title = usable ? '只回放当前选中的用例' : '至少需要两帧有效截图，当前用例不能回放';
-    get('evidence-tab-replay').hidden = !usable;
+    control.title = usable ? '回放当前用例的完整流程' : '至少需要两帧有效截图，当前用例不能回放';
   }
   function caseImages(caseIndex) {
     const testCase = data.cases[caseIndex], flow = testCase.flow && Array.isArray(testCase.flow.frames) ? testCase.flow.frames : [];
@@ -121,8 +109,22 @@ export const reportClientActions = String.raw`
     if (replayPlaying) { replayPosition = currentReplayTime(); replayAnchorTime = replayPosition; replayAnchorWall = replayNow(); }
   }
   function openReplay() {
-    if (get('flow-replay').disabled) return;
-    stopReplay(); showReportView('replay'); renderReplay();
+    const opener = get('flow-replay'), replay = get('replay-section');
+    if (opener.disabled) return;
+    renderReplay();
+    get('report-view').hidden = true;
+    replay.hidden = false;
+    replay.scrollTop = 0;
+    opener.setAttribute('aria-expanded', 'true');
+    get('replay-title').focus();
+  }
+  function closeReplay() {
+    stopReplay();
+    get('replay-section').hidden = true;
+    get('report-view').hidden = false;
+    const opener = get('flow-replay');
+    opener.setAttribute('aria-expanded', 'false');
+    opener.focus({ preventScroll: true });
   }
   function openImageViewer(image, event) {
     const picture = node('img'); picture.src = image.src; picture.alt = image.label || ('步骤截图：' + actionTitle(event));
@@ -145,14 +147,12 @@ export const reportClientActions = String.raw`
     get('dialog').showModal(); get('dialog-close').focus();
   }
   get('flow-replay').addEventListener('click', openReplay);
-  get('workspace-tab-checks').addEventListener('click', () => { stopReplay(); showWorkspacePanel('checks'); });
+  get('workspace-tab-checks').addEventListener('click', () => showWorkspacePanel('checks'));
   get('workspace-tab-evidence').addEventListener('click', () => showWorkspacePanel('evidence'));
-  get('evidence-tab-replay').addEventListener('click', openReplay);
   function selectEvidenceTab(tab) {
-    stopReplay(); evidenceTab = tab; showReportView('checks');
-    if (selectedEvidence) renderEvidence(selectedEvidence, tab); else renderEmptyEvidence();
+    if (selectedEvidence) renderEvidence(selectedEvidence, tab);
   }
-  get('close-replay').addEventListener('click', () => selectEvidenceTab(evidenceTab));
+  get('close-replay').addEventListener('click', closeReplay);
   ['compare', 'api', 'raw'].forEach(tab => get('evidence-tab-' + tab).addEventListener('click', () => selectEvidenceTab(tab)));
   get('evidence-image').addEventListener('click', () => selectEvidenceTab('image'));
   get('dialog-close').addEventListener('click', () => get('dialog').close());
@@ -172,8 +172,15 @@ export const reportClientActions = String.raw`
   function applyTheme() { document.documentElement.dataset.theme = darkTheme ? 'dark' : 'light'; get('theme').textContent = darkTheme ? '浅色' : '深色'; }
   get('theme').addEventListener('click', () => { darkTheme = !darkTheme; applyTheme(); });
   document.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && get('dialog').open) { get('dialog').close(); return; }
-    if (get('dialog').open || event.target.closest('input,textarea,select,details,[contenteditable=true]')) return;
+    if (get('dialog').open) {
+      if (event.key === 'Escape') { event.preventDefault(); get('dialog').close(); }
+      return;
+    }
+    if (!get('replay-section').hidden) {
+      if (event.key === 'Escape') { event.preventDefault(); closeReplay(); }
+      return;
+    }
+    if (event.target.closest('input,textarea,select,details,[contenteditable=true]')) return;
     if (event.target.closest('.case-row') && ['ArrowUp', 'ArrowDown'].includes(event.key)) {
       event.preventDefault(); const choices = Array.from(get('cases').querySelectorAll('.case-row')).filter(entry => !entry.hidden), position = choices.indexOf(event.target.closest('.case-row')), next = choices[position + (event.key === 'ArrowDown' ? 1 : -1)]; if (next) { next.click(); next.focus(); }
     }

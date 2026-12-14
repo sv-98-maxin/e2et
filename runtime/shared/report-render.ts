@@ -22,6 +22,7 @@ export function renderReportHtml(data: ReportData): string {
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; media-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <title>${escapeHtml(projected.title)}</title><style>${reportStyles}</style></head><body>
+<div id="report-view" class="report-view">
 <a class="skip" href="#center">跳到报告正文</a>
 <header id="top" class="top"><span class="brand">e2et <span>/</span> <span id="report-time" class="report-time"></span></span><h1>${escapeHtml(projected.title)}</h1><span id="verdict" class="verdict"></span><span id="case-count" class="small muted"></span><button id="flow-replay" type="button" class="quiet-button" aria-controls="replay-section" aria-expanded="false">全流程回放</button><button id="theme" type="button" class="quiet-button">切换主题</button><div class="top-meta"><span id="execution"></span><span id="coverage"></span><span id="counts"></span><span id="report-links" class="report-links" hidden></span><span id="boundary" class="boundary"></span></div></header>
 <div id="stats-bar" class="stats-bar"></div>
@@ -34,14 +35,29 @@ export function renderReportHtml(data: ReportData): string {
   <div id="check-workspace" class="check-workspace">
     <section id="check-list-col" class="check-list-col" aria-label="验收清单"><div class="checks-header"><h2>验收清单</h2><span id="check-count" class="small"></span></div><label class="sr-only" for="search">搜索检查</label><input id="search" type="search" placeholder="搜索检查、实测值" aria-label="搜索检查"><div id="checks" class="checks"></div></section>
     <aside class="evidence" aria-label="证据面板">
-      <div id="evidence-tabs" class="evidence-tabs" role="tablist" aria-label="证据类型" hidden><button id="evidence-tab-compare" type="button" role="tab" aria-controls="evidence-panel" aria-selected="true">详情</button><button id="evidence-tab-api" type="button" role="tab" aria-controls="evidence-panel" aria-selected="false" hidden>API</button><button id="evidence-image" type="button" role="tab" aria-controls="evidence-panel" aria-selected="false">截图</button><button id="evidence-tab-raw" type="button" role="tab" aria-controls="evidence-panel" aria-selected="false">原始记录</button><button id="evidence-tab-replay" type="button" role="tab" aria-controls="replay-section" aria-selected="false" hidden>回放</button></div>
+      <div id="evidence-tabs" class="evidence-tabs" role="tablist" aria-label="证据类型" hidden><button id="evidence-tab-compare" type="button" role="tab" aria-controls="evidence-panel" aria-selected="true">详情</button><button id="evidence-tab-api" type="button" role="tab" aria-controls="evidence-panel" aria-selected="false" hidden>API</button><button id="evidence-image" type="button" role="tab" aria-controls="evidence-panel" aria-selected="false">截图</button><button id="evidence-tab-raw" type="button" role="tab" aria-controls="evidence-panel" aria-selected="false">原始记录</button></div>
       <div id="evidence-context" class="evidence-context"></div>
-      <div class="evidence-scroll"><section id="diagnoses" class="diagnoses" aria-label="失败诊断" hidden></section><div id="evidence-panel" class="evidence-panel" role="tabpanel" aria-labelledby="evidence-tab-compare"></div>
-        <section id="replay-section" class="replay-section" role="tabpanel" aria-labelledby="evidence-tab-replay" hidden><div class="section-head"><div><h2>全流程回放</h2><p id="replay-case-name"></p></div><button id="close-replay" type="button" class="secondary-button">返回验收清单</button></div><div class="replay-layout"><div id="player-home" class="player-home"></div><nav id="replay-chapters" class="replay-chapters" aria-label="回放步骤"></nav></div><details id="steps-detail" class="process"><summary>执行明细</summary><div class="section-head"><p>按发生顺序保留动作与检查；截图与接口证据收在各步骤内。</p></div><div id="steps" class="steps"></div></details></section>
-      </div>
+      <div class="evidence-scroll"><section id="diagnoses" class="diagnoses" aria-label="失败诊断" hidden></section><div id="evidence-panel" class="evidence-panel" role="tabpanel" aria-labelledby="evidence-tab-compare"></div></div>
     </aside>
   </div>
 </div>
+</main>
+</div>
+<main id="replay-section" class="replay-section" aria-labelledby="replay-title" hidden>
+  <header class="replay-header">
+    <button id="close-replay" type="button" class="secondary-button"><span aria-hidden="true">←</span> 返回报告</button>
+    <div class="replay-heading"><h1 id="replay-title" tabindex="-1">全流程回放</h1><p id="replay-case-name" class="muted"></p></div>
+  </header>
+  <div class="replay-content">
+    <div class="replay-layout">
+      <div id="player-home" class="player-home"></div>
+      <section id="replay-chapter-panel" class="replay-chapter-panel" aria-labelledby="replay-chapter-title">
+        <h2 id="replay-chapter-title">运行步骤</h2>
+        <nav id="replay-chapters" class="replay-chapters" aria-labelledby="replay-chapter-title"></nav>
+      </section>
+    </div>
+    <details id="steps-detail" class="process"><summary>执行明细</summary><div id="steps" class="steps"></div></details>
+  </div>
 </main>
 <dialog id="dialog" aria-labelledby="dialog-title"><div id="preview-surface" class="preview-surface"><div class="dialog-heading"><h2 id="dialog-title"></h2><button id="dialog-close" class="dialog-close" type="button" aria-label="关闭" title="关闭"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div><div id="dialog-body" class="dialog-body"></div></div></dialog>
 <noscript><p class="alert">此离线报告需要启用 JavaScript 才能核对事件、图片和验收检查。</p></noscript>
