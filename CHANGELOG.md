@@ -1,14 +1,11 @@
 # Changelog
 
-## Unreleased
-
-- Show scenario names and check counts in the report navigator, group the full checklist by scenario, and let scenario selection filter checks without opening evidence.
-- Label checklist rows by what they check: the page, a request, a response, data, or logs.
-
 ## 0.6.0
 
 - Redesign native reports with compact status counts, a segmented progress bar, a narrow case/scenario navigator, and a checklist beside its evidence. Counts and filters use the same per-check verification state, including declared checks without execution records.
 - Collapse passing checks, open failures first, and show screenshots, typed expected/actual comparisons, string differences, and diagnostics in the evidence panel. Open full-flow replay in a dedicated view with the player and run steps. Add checklist search, keyboard navigation, complete Markdown copying, and responsive list/evidence tabs.
+- Show scenario names and check counts in the report navigator, group the full checklist by scenario, and let scenario selection filter checks without opening evidence.
+- Label checklist rows by what they check: the page, a request, a response, data, or logs.
 
 ## 0.5.0
 
