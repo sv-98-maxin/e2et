@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Redesign native reports with compact status counts, a segmented progress bar, a narrow case/scenario navigator, and a checklist beside its evidence. Counts and filters use the same per-check verification state, including declared checks without execution records.
+- Collapse passing checks, open failures first, and keep screenshots, typed expected/actual comparisons, string differences, diagnostics, and replay in the evidence panel. Add checklist search, keyboard navigation, complete Markdown copying, and responsive list/evidence tabs.
+
 ## 0.5.0
 
 - Add managed Chrome debugging for uncaught and caught JavaScript exceptions, asynchronous triggers, pause state, scope/object/source inspection, resume, and deterministic cleanup.

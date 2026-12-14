@@ -130,7 +130,7 @@ class ReportDocument {
   createRange(): { selectNodeContents: (element: ReportElement) => void } { return { selectNodeContents: () => {} }; }
 }
 
-export function renderDom(data: ReportData) {
+export function renderDom(data: ReportData, options: { writeClipboard?: (text: string) => Promise<void> } = {}) {
   const html = renderReportHtml(data);
   const document = new ReportDocument();
   const body = html.slice(html.indexOf('<body>') + 6, html.indexOf('<script id="report-data"'));
@@ -158,7 +158,7 @@ export function renderDom(data: ReportData) {
   const timers = new Map<number, () => void>();
   const window = { matchMedia: () => ({ matches: false, addEventListener: () => {} }),
     getSelection: () => ({ removeAllRanges: () => {}, addRange: () => {} }), addEventListener: () => {} };
-  const sandbox = { document, window, URL, navigator: { clipboard: { writeText: async () => {} } }, console,
+  const sandbox = { document, window, URL, navigator: { clipboard: { writeText: options.writeClipboard ?? (async () => {}) } }, console,
     performance: { now: () => now }, requestAnimationFrame: (callback: () => void) => { timers.set(++timerId, callback); return timerId; },
     cancelAnimationFrame: (id: number) => timers.delete(id), setTimeout: () => 0, clearTimeout: () => {} };
   vm.runInNewContext(script, sandbox);

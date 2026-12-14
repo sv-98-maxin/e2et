@@ -1,34 +1,53 @@
 export const reportClientActions = String.raw`
   let evidenceTab = 'compare';
+  function showWorkspacePanel(panel) {
+    document.documentElement.dataset.workspacePanel = panel;
+    get('workspace-tab-checks').setAttribute('aria-selected', String(panel === 'checks'));
+    get('workspace-tab-evidence').setAttribute('aria-selected', String(panel === 'evidence'));
+  }
   function selectEvidence(entry) {
+    stopReplay(); showReportView('checks');
     selectedEvidence = entry;
     evidenceTab = entryIsApi(entry) ? 'api' : 'compare';
-    const event = entry.event; selectedCheck = event && event.id;
-    const selectedIndex = caseEntries(entry.scope.caseIndex).findIndex(item => item.scope === entry.scope && item.plan?.id === entry.plan?.id && item.event?.id === entry.event?.id);
-    checkRows.forEach((row, index) => { row.classList.toggle('selected', index === selectedIndex); row.querySelector('.check-open').setAttribute('aria-pressed', String(index === selectedIndex)); });
+    selectedCheck = entryKey(entry);
+    checkRows.forEach(row => {
+      const isSelected = row.dataset.key === selectedCheck;
+      row.classList.toggle('selected', isSelected);
+      row.querySelector('.check-open').setAttribute('aria-pressed', String(isSelected));
+      if (isSelected && row.hidden) { passExpanded = true; checkRows.filter(item => item.dataset.state === 'pass').forEach(item => { item.hidden = false; }); }
+    });
+    const group = get('checks').querySelector('.pass-group');
+    if (group && passExpanded) { group.setAttribute('aria-expanded', 'true'); group.textContent = group.textContent.replace('▸', '▾'); }
+    get('scenarios').querySelectorAll('.scenario').forEach(item => item.setAttribute('aria-current', String(Number(item.dataset.index) === scopes.indexOf(entry.scope))));
     get('evidence-tabs').hidden = false;
-    renderEvidence(entry, evidenceTab);
+    renderEvidence(entry, evidenceTab); renderDiagnoses(data.cases[currentCase], entry); showWorkspacePanel('evidence');
   }
   function selectScope(index) {
     const scope = scopes[index];
     const target = caseEntries(scope.caseIndex).find(entry => entry.scope === scope && ['fail', 'error', 'unverified', 'not_run'].includes(entryState(entry))) || caseEntries(scope.caseIndex).find(entry => entry.scope === scope);
-    if (target) selectEvidence(target); else renderEmptyEvidence();
+    if (target) {
+      if (!entryMatches(target)) { statFilter = 'all'; checkQuery = ''; get('search').value = ''; renderChecksForScope(currentScope); }
+      selectEvidence(target); checkRows.find(row => row.dataset.key === selectedCheck).scrollIntoView({ block: 'nearest' });
+    } else renderEmptyEvidence();
   }
   function selectCase(caseIndex) {
-    stopReplay(); currentCase = caseIndex; selectedCheck = undefined;
-    get('scenarios').querySelectorAll('.scenario').forEach(entry => { entry.hidden = scopes[Number(entry.dataset.index)].caseIndex !== caseIndex; });
+    stopReplay(); currentCase = caseIndex; selectedCheck = undefined; selectedEvidence = undefined;
+    statFilter = 'all'; checkQuery = ''; passExpanded = false; get('search').value = '';
     get('cases').querySelectorAll('.case-row').forEach(row => row.setAttribute('aria-current', String(Number(row.dataset.case) === caseIndex)));
-    get('case-picker').value = String(caseIndex);
+    renderDirectory();
     const scope = scopes.find(scope => scope.caseIndex === caseIndex);
     renderContext(scope);
     renderSteps({ caseIndex, events: allEvents[caseIndex], allEvents: allEvents[caseIndex] });
-    renderChecks(scope);
     setReplayGate(caseIndex);
-    showReportView('checks');
+    renderChecks(scope); showReportView('checks');
   }
   function showReportView(view) {
     const replay = view === 'replay';
-    get('check-workspace').hidden = replay; get('replay-section').hidden = !replay;
+    get('replay-section').hidden = !replay;
+    get('evidence-panel').hidden = replay; get('evidence-context').hidden = replay;
+    if (replay) { get('diagnoses').hidden = true; get('evidence-tabs').hidden = false; showWorkspacePanel('evidence'); }
+    else renderDiagnoses(data.cases[currentCase], selectedEvidence);
+    ['compare', 'api', 'image', 'raw', 'replay'].forEach(tab => get(tab === 'image' ? 'evidence-image' : 'evidence-tab-' + tab).setAttribute('aria-selected', String(tab === (replay ? 'replay' : evidenceTab))));
     get('flow-replay').setAttribute('aria-expanded', String(replay));
   }
   const replayRaf = callback => typeof requestAnimationFrame === 'function' ? requestAnimationFrame(callback) : setTimeout(callback, 16);
@@ -38,8 +57,9 @@ export const reportClientActions = String.raw`
   let replayVideo, replayDurationFix = false;
   function setReplayGate(caseIndex) {
     const usable = caseVideo(caseIndex) || caseImages(caseIndex).length >= 2;
-    get('flow-replay').disabled = !usable;
-    get('flow-replay').title = usable ? '只回放当前选中的用例' : '至少需要两帧有效截图，当前用例不能回放';
+    const control = get('flow-replay'); control.disabled = !usable; control.hidden = !usable;
+    control.title = usable ? '只回放当前选中的用例' : '至少需要两帧有效截图，当前用例不能回放';
+    get('evidence-tab-replay').hidden = !usable;
   }
   function caseImages(caseIndex) {
     const testCase = data.cases[caseIndex], flow = testCase.flow && Array.isArray(testCase.flow.frames) ? testCase.flow.frames : [];
@@ -125,10 +145,16 @@ export const reportClientActions = String.raw`
     get('dialog').showModal(); get('dialog-close').focus();
   }
   get('flow-replay').addEventListener('click', openReplay);
-  get('close-replay').addEventListener('click', () => { stopReplay(); showReportView('checks'); });
-  get('case-picker').addEventListener('change', event => selectCase(Number(event.target.value)));
-  ['compare', 'api', 'raw'].forEach(tab => get('evidence-tab-' + tab).addEventListener('click', () => { evidenceTab = tab; if (selectedEvidence) renderEvidence(selectedEvidence, tab); }));
-  get('evidence-image').addEventListener('click', () => { evidenceTab = 'image'; if (selectedEvidence) renderEvidence(selectedEvidence, 'image'); });
+  get('workspace-tab-checks').addEventListener('click', () => { stopReplay(); showWorkspacePanel('checks'); });
+  get('workspace-tab-evidence').addEventListener('click', () => showWorkspacePanel('evidence'));
+  get('evidence-tab-replay').addEventListener('click', openReplay);
+  function selectEvidenceTab(tab) {
+    stopReplay(); evidenceTab = tab; showReportView('checks');
+    if (selectedEvidence) renderEvidence(selectedEvidence, tab); else renderEmptyEvidence();
+  }
+  get('close-replay').addEventListener('click', () => selectEvidenceTab(evidenceTab));
+  ['compare', 'api', 'raw'].forEach(tab => get('evidence-tab-' + tab).addEventListener('click', () => selectEvidenceTab(tab)));
+  get('evidence-image').addEventListener('click', () => selectEvidenceTab('image'));
   get('dialog-close').addEventListener('click', () => get('dialog').close());
   get('dialog').addEventListener('pointerdown', event => { overlayPointerDown = event.target === get('dialog'); });
   get('dialog').addEventListener('click', event => { if (overlayPointerDown && event.target === get('dialog')) get('dialog').close(); overlayPointerDown = false; });
@@ -141,7 +167,7 @@ export const reportClientActions = String.raw`
     }
     dialogKind = ''; if (lastFocus && lastFocus.isConnected) lastFocus.focus();
   });
-  get('search').addEventListener('input', event => { const query = event.target.value.toLowerCase(); get('cases').querySelectorAll('.case-row').forEach(entry => { entry.hidden = !entry.textContent.toLowerCase().includes(query); }); });
+  get('search').addEventListener('input', event => { checkQuery = event.target.value.trim().toLowerCase(); renderChecksForScope(currentScope); });
   let darkTheme = false;
   function applyTheme() { document.documentElement.dataset.theme = darkTheme ? 'dark' : 'light'; get('theme').textContent = darkTheme ? '浅色' : '深色'; }
   get('theme').addEventListener('click', () => { darkTheme = !darkTheme; applyTheme(); });
@@ -151,8 +177,16 @@ export const reportClientActions = String.raw`
     if (event.target.closest('.case-row') && ['ArrowUp', 'ArrowDown'].includes(event.key)) {
       event.preventDefault(); const choices = Array.from(get('cases').querySelectorAll('.case-row')).filter(entry => !entry.hidden), position = choices.indexOf(event.target.closest('.case-row')), next = choices[position + (event.key === 'ArrowDown' ? 1 : -1)]; if (next) { next.click(); next.focus(); }
     }
+    if (['j', 'k'].includes(event.key) && !event.ctrlKey && !event.metaKey) {
+      const visibleChecks = checkRows.filter(row => !row.hidden && row.isConnected);
+      if (!visibleChecks.length) return;
+      event.preventDefault();
+      const current = visibleChecks.findIndex(row => row.classList.contains('selected'));
+      const next = event.key === 'j' ? Math.min(current + 1, visibleChecks.length - 1) : Math.max(current - 1, 0);
+      visibleChecks[next].click(); visibleChecks[next].scrollIntoView({ block: 'nearest' });
+    }
   });
-  coverageSummary(); applyTheme(); renderCases(); renderDirectory();
+  coverageSummary(); applyTheme(); renderCases(); showWorkspacePanel('checks');
   let initialCase = data.result === 'FAIL' ? data.cases.findIndex(testCase => testCase.result === 'FAIL') : data.result === 'BLOCKED' ? data.cases.findIndex(testCase => testCase.result === 'BLOCKED') : 0;
   selectCase(Math.max(0, initialCase));
 })();

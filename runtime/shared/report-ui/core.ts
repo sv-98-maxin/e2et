@@ -3,8 +3,8 @@ import { UI_ACTION_KINDS } from '../report-verification.js';
 import { reportCaseResultCountsProjection, reportCaseStatsProjection, reportCoverageTallyProjection } from './projection.js';
 
 /**
- * 报告页浏览器脚本片段 1/3：数据、状态、覆盖判定。
- * core → views → actions 按序拼成同一个 IIFE，共享词法作用域，不能单独执行。
+ * 数据、状态、覆盖判定片段不能单独执行。
+ * core → views → steps → details → diagnoses → evidence → actions 按序拼成同一个 IIFE，共享词法作用域。
  */
 export const reportClientCore = String.raw`
 (function () {
@@ -15,7 +15,7 @@ export const reportClientCore = String.raw`
   const record = value => value !== null && typeof value === 'object' && !Array.isArray(value) ? value : {};
   const node = (tag, className, text) => { const element = document.createElement(tag); if (className) element.className = className; if (text !== undefined) element.textContent = String(text); return element; };
   const button = (text, handler, className) => { const element = node('button', className, text); element.type = 'button'; element.addEventListener('click', handler); return element; };
-  const states = { pass: '通过', fail: '比较失败', error: '执行错误', not_run: '未执行', unverified: '未验证', blocked: '阻断' };
+  const states = { pass: '通过', fail: '比较失败', error: '执行错误', not_run: '未执行', unverified: '未验证', unbound: '未绑定', blocked: '阻断' };
   const status = event => event.executed === false || event.status === 'not_run' ? 'not_run' : event.status;
   const badge = (state, text) => node('span', 'badge ' + state, text || states[state] || state);
   const caseName = testCase => String(testCase.name || '本次执行').replace(/^\[s_[^\]]+\]\s*/, '');
@@ -41,6 +41,8 @@ export const reportClientCore = String.raw`
 ` + reportAssertionProjection.slice(1) + reportCaseStatsProjection + String.raw`
   const scopes = [];
   let currentCase = 0, selectedCheck, lastFocus;
+  let statFilter = 'all';
+  let currentScope, checkQuery = '', passExpanded = false;
 
   function checkCoverage(caseIndex, scenario, check) {
     const coverage = data.cases[caseIndex].acceptanceCoverage;
@@ -116,6 +118,10 @@ export const reportClientCore = String.raw`
     get('execution').replaceChildren(badge(original.toLowerCase(), '原始执行结果 ' + original),
       node('span', 'small muted', '用例 ' + passedCases + '/' + data.cases.length + ' 通过'),
       node('span', 'small muted', failedCases ? failedCases + ' 个失败' : blockedCases ? blockedCases + ' 个阻断' : '全部通过'));
+    const events = allEvents.flat(), assertions = events.filter(event => event.type === 'assert');
+    const executed = assertions.filter(event => event.executed === true && status(event) !== 'not_run');
+    const verdict = get('verdict');
+    if (verdict) { verdict.className = 'verdict ' + (data.result === 'FAIL' ? 'fail' : data.result === 'BLOCKED' ? 'blocked' : 'pass'); verdict.textContent = data.result; }
 ` + reportCoverageTallyProjection.slice(1) + String.raw`
     get('coverage').replaceChildren(badge(state, '验收结论 ' + (state === 'unverified' ? '未核销' : state.toUpperCase())),
       node('span', 'small muted', unknown ? '结果范围未知 · ' + verified.length + '/' + data.cases.length + ' 用例提供核销结果' : '结果范围 · ' + ranges.join(' / ')),
@@ -124,8 +130,6 @@ export const reportClientCore = String.raw`
     if (unknown && verified.length) get('coverage').append(node('span', 'small muted', unknown + ' 个用例UI证据未核销'));
     const unfrozen = data.cases.filter(testCase => !testCase.acceptance).length;
     if (unfrozen) get('coverage').append(node('span', 'small muted', '未冻结验收要求：' + unfrozen + ' 个用例未声明 acceptance，总报告不签发 PASS'));
-    const events = allEvents.flat(), assertions = events.filter(event => event.type === 'assert');
-    const executed = assertions.filter(event => event.executed === true && status(event) !== 'not_run');
     get('counts').textContent = '已执行断言 ' + executed.length + '/' + assertions.length + ' · ' + executed.filter(event => status(event) === 'pass').length + ' 通过 · UI操作 ' + events.filter(isUiAction).length + ' · 辅助执行 ' + events.filter(event => event.type === 'action' && !isUiAction(event)).length + ' · 截图 ' + events.filter(event => event.type === 'screenshot').length;
     const links = Array.isArray(data.links) ? data.links : [], linkRoot = get('report-links');
     linkRoot.replaceChildren();

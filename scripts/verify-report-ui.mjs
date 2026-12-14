@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 const MIME = { '.html': 'text/html; charset=utf-8', '.json': 'application/json', '.png': 'image/png', '.js': 'text/javascript' };
 // 报告内联样式里 :root 与 :root[data-theme=dark] 的 --bg 实际值。
 const LIGHT_BACKGROUND = 'rgb(255, 255, 255)';
-const DARK_BACKGROUND = 'rgb(24, 27, 32)';
+const DARK_BACKGROUND = 'rgb(13, 17, 23)';
 // 本次只读接口场景正模式 data.numStr 为 "42"、负模式为 "99"；两份真实比较失败报告都必须显示这两个原字段。
 const COMPARISON_EXPECTED = '42';
 const COMPARISON_ACTUAL = '99';
@@ -36,7 +36,7 @@ const scenario = (id, goal, checks) => ({
 const document = { schemaVersion: 1, scenarios: [
   scenario('r1', 'Source PASS 报告展示默认视图、清单列与证据', [
     ui('r1-view', '默认视图停在验收清单', '打开 Source PASS 报告后读取清单区与回放区可见性。', '清单工作区可见，回放区隐藏'),
-    ui('r1-columns', '清单列出三个列名', '读取验收清单表头文本。', '表头分别包含 验证点、怎么验的、实际结果'),
+    ui('r1-columns', '清单行展示状态圆与检查标题', '读取验收清单行的状态圆点与检查标题。', '清单行包含状态圆点与检查标题'),
     ui('r1-values', '清单可读实际值', '读取清单区域内的本次实测值文本。', '清单显示本次输入的真实值'),
     ui('r1-no-technical', '顶部不暴露技术入口', '统计报告顶部技术入口元素数量。', '顶部没有技术入口元素'),
     ui('r1-empty-hint', '未选中时给出引导', '未点击任何验收项时读取证据区文本。', '证据区显示 选择一项验收结果'),
@@ -46,7 +46,7 @@ const document = { schemaVersion: 1, scenarios: [
   scenario('r2', 'Replay 比较失败报告显示真实预期与实际值', [
     ui('r2-result', '顶部执行结果保留 FAIL', '打开本次比较失败的 Replay 报告，读取顶部原始执行结果与当前用例状态。', '顶部显示原始执行结果 FAIL'),
     ui('r2-row', '失败验收项在清单中可见', '统计清单内比较失败状态的验收项。', '恰好一项验收项为比较失败'),
-    ui('r2-values', '选中失败项显示预期与实际值', '点击失败验收项后读取证据区期望与实测。', '证据区显示 期望="42"，实际="99"'),
+    ui('r2-values', '选中失败项显示预期与实际值', '点击失败验收项后读取证据区期望与实测。', '证据区显示期望 42 与实测 99'),
     ui('r2-pre-result', 'pre 回放仍是同一比较失败', '读取本次 TEST_ENV=pre 比较失败报告的顶部原始执行结果。', '顶部显示原始执行结果 FAIL'),
     ui('r2-pre-env', '真实 pre 回放显示环境标签', '读取本次 TEST_ENV=pre 的 Replay FAIL 报告环境标签。', '环境标签为 环境 · pre'),
   ]),
@@ -66,7 +66,7 @@ const document = { schemaVersion: 1, scenarios: [
   ]),
   scenario('r5', '报告主题、回放、截图与关闭控件可用', [
     ui('r5-theme-default', '默认是浅色主题', '打开报告后读取页面背景的真实计算样式。', '页面背景为浅色 rgb(255, 255, 255)'),
-    ui('r5-theme', '切换主题生效', '点击主题按钮后读取页面背景计算样式与按钮文本。', '页面背景变为深色 rgb(24, 27, 32) 且按钮文本为 浅色'),
+    ui('r5-theme', '切换主题生效', '点击主题按钮后读取页面背景计算样式与按钮文本。', '页面背景变为深色 rgb(13, 17, 23) 且按钮文本为 浅色'),
     ui('r5-replay', '打开全流程回放', '点击全流程回放按钮，读取回放区、标题与章节。', '回放区可见，标题为当前用例名且章节数大于 0'),
     ui('r5-close', '关闭回放回到清单', '点击返回验收清单按钮，读取回放区与清单可见性。', '回放区隐藏，清单工作区可见'),
     ui('r5-media', '证据截图可查看', '点击第一项验收项后切到页面截图证据。', '证据区出现截图图片'),
@@ -194,10 +194,10 @@ export async function verifyReportUi({ invoke, workRoot, artifacts, fileSha, rea
     await visibility('r1-view', 'r1', 'css=#check-workspace', 'visible');
     await visibility('r1-view', 'r1', 'css=#replay-section', 'hidden');
     await shot('r1-view', 'r1');
-    await text('r1-columns', 'r1', '验证点', 'css=.check-header');
-    await text('r1-columns', 'r1', '怎么验的', 'css=.check-header');
-    await text('r1-columns', 'r1', '实际结果', 'css=.check-header');
+    await element('r1-columns', 'r1', 'css=#checks article.check .status-circle', 'count', '> 0');
+    await element('r1-columns', 'r1', 'css=#checks article.check .check-title', 'count', '> 0');
     await shot('r1-columns', 'r1');
+    await click('r1-expand', 'r1', 'css=.pass-group');
     await text('r1-values', 'r1', products.sourceFieldValue, 'css=#checks');
     await shot('r1-values', 'r1');
     await element('r1-no-technical', 'r1', 'css=.technical-links', 'count', '== 0');
@@ -219,7 +219,9 @@ export async function verifyReportUi({ invoke, workRoot, artifacts, fileSha, rea
     await element('r2-row', 'r2', 'css=#checks article.check[data-state="fail"]', 'count', '== 1');
     await shot('r2-row', 'r2');
     await click('r2-select', 'r2', 'css=#checks article.check[data-state="fail"] .check-open');
-    await text('r2-values', 'r2', `期望="${COMPARISON_EXPECTED}"，实际="${COMPARISON_ACTUAL}"`, 'css=#evidence-panel');
+    await click('r2-compare', 'r2', 'css=#evidence-tab-compare');
+    await element('r2-values', 'r2', 'css=#evidence-panel .value-block.expected .value-block-value', 'text', '== ' + JSON.stringify(JSON.stringify(COMPARISON_EXPECTED)));
+    await element('r2-values', 'r2', 'css=#evidence-panel .value-block.actual .value-block-value', 'text', '== ' + JSON.stringify(JSON.stringify(COMPARISON_ACTUAL)));
     await text('r2-values', 'r2', '比较失败', 'css=#evidence-panel');
     await shot('r2-values', 'r2');
     await openPage('r2-pre-open', 'r2', products.comparisonPre.html);
@@ -278,6 +280,7 @@ export async function verifyReportUi({ invoke, workRoot, artifacts, fileSha, rea
     await visibility('r5-close', 'r5', 'css=#replay-section', 'hidden');
     await visibility('r5-close', 'r5', 'css=#check-workspace', 'visible');
     await shot('r5-close', 'r5');
+    await click('r5-expand', 'r5', 'css=.pass-group');
     await click('r5-media-select', 'r5', firstCheck);
     await click('r5-media-tab', 'r5', 'css=#evidence-image');
     await element('r5-media', 'r5', 'css=#evidence-panel img', 'count', '> 0');

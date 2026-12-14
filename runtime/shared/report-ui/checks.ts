@@ -278,3 +278,50 @@ export const reportEntriesProjection = String.raw`
       return (types[event.kind] || event.kind) + ' · ' + object;
     }))].join('；');
   }`;
+
+/** 布局数据投影片段不能单独执行；依赖 core / checks，在 views 前部拼接，不操作 DOM。 */
+export const reportLayoutProjection = String.raw`
+  function entryKey(entry) {
+    return JSON.stringify([entry.scope.caseIndex, scopes.indexOf(entry.scope), entry.plan && entry.plan.id, entry.event && entry.event.id]);
+  }
+  function checkBucket(entry) {
+    const state = entryState(entry);
+    return state === 'pass' ? 'pass' : ['fail', 'error'].includes(state) ? 'fail' : 'warn';
+  }
+  function entryMatches(entry) {
+    if (statFilter !== 'all' && checkBucket(entry) !== statFilter) return false;
+    if (!checkQuery) return true;
+    const title = entry.plan ? entry.plan.title || entry.plan.expectation : assertionTitle(entry.event);
+    return [title, entry.scope.name, entry.plan && entry.plan.method, checkMethod(entry), JSON.stringify(entry.events.map(event => event.actual))]
+      .filter(Boolean).join(' ').toLowerCase().includes(checkQuery);
+  }
+  function comparisonValues(event) {
+    const expected = event.kind === 'style' ? styleRawValue(event) : assertionValue(event), observed = assertionActual(event);
+    let actual = observed.value;
+    if (['style', 'element'].includes(event.kind)) {
+      const value = record(actual);
+      if (event.kind === 'element' && assertionSpec(event).property === 'count' && Number.isInteger(value.matches)) actual = value.matches;
+      else if (Array.isArray(value.values) && value.values.length === 1) actual = value.values[0];
+    }
+    return { expected, actual, present: observed.present };
+  }
+  function comparisonText(value) { return JSON.stringify(value) ?? '未记录'; }
+  function diffParts(expected, actual) {
+    const expectedChars = Array.from(expected), actualChars = Array.from(actual);
+    let start = 0, expectedEnd = expectedChars.length, actualEnd = actualChars.length;
+    while (start < expectedEnd && start < actualEnd && expectedChars[start] === actualChars[start]) start++;
+    while (expectedEnd > start && actualEnd > start && expectedChars[expectedEnd - 1] === actualChars[actualEnd - 1]) { expectedEnd--; actualEnd--; }
+    return { prefix: expectedChars.slice(0, start).join(''), removed: expectedChars.slice(start, expectedEnd).join(''),
+      added: actualChars.slice(start, actualEnd).join(''), suffix: expectedChars.slice(expectedEnd).join('') };
+  }
+  function evidenceMarkdown(entry) {
+    const title = entry.plan ? entry.plan.title || entry.plan.expectation : assertionTitle(entry.event);
+    const lines = ['- 检查：' + title, '- 结果：' + states[entryState(entry)], '- 场景：' + entry.scope.name];
+    entry.events.forEach(event => {
+      const values = comparisonValues(event);
+      lines.push('- 断言 ' + event.id + '：' + states[status(event)],
+        '  - 期望：' + comparisonText(values.expected), '  - 实测：' + (values.present ? comparisonText(values.actual) : assertionActual(event).empty || '未记录'));
+    });
+    return lines.join('\n');
+  }
+`;

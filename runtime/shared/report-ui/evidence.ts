@@ -1,4 +1,4 @@
-/** 报告页浏览器脚本片段 3/4：证据图片与回放画面渲染；与 core / views 同一 IIFE 作用域。 */
+/** 媒体视图片段不能单独执行；依赖 core / views / steps，按 details → diagnoses → evidence → actions 拼接。 */
 import { recordingOffsetMs } from '../recording-time.js';
 export const reportClientEvidence = String.raw`
   const recordingOffsetMs = ${recordingOffsetMs.toString()};
@@ -166,9 +166,9 @@ export const reportClientEvidence = String.raw`
   }
   function renderReplay() {
     const video = caseVideo(currentCase), images = video ? [] : caseImages(currentCase);
-    get('flow-replay').disabled = !video && images.length < 2;
-    get('flow-replay').title = video ? '只回放当前选中的用例' : images.length < 2 ? '至少需要两帧有效截图，当前用例不能回放' : '只回放当前选中的用例';
-    get('flow-replay').setAttribute('aria-expanded', 'true');
+    const flowReplayBtn = get('flow-replay'); if (flowReplayBtn) flowReplayBtn.disabled = !video && images.length < 2;
+    if (flowReplayBtn) flowReplayBtn.title = video ? '只回放当前选中的用例' : images.length < 2 ? '至少需要两帧有效截图，当前用例不能回放' : '只回放当前选中的用例';
+    if (flowReplayBtn) flowReplayBtn.setAttribute('aria-expanded', 'true');
     replayFrames = images; replayIndex = 0; replayPosition = 0; buildReplayTimes();
     const player = node('div', 'replay'); player.setAttribute('id', 'player');
     const stage = node('div', 'replay-stage');

@@ -22,14 +22,15 @@ function report(events: ReportEvent[]): ReportData {
   };
 }
 describe('可读验收清单', () => {
-  it('短标题、声明验法和实测各占一列，长预期只在证据区出现', () => {
+  it('短标题留在清单，验法和长预期只在证据区出现', () => {
     const dom = renderDom(report([assertion('v1', true)]));
     const row = dom.el('checks').querySelector('.check')!;
     expect(row.querySelector('.check-name')!.textContent).toBe('重启后服务恢复');
-    expect(row.querySelector('.check-method')!.textContent).toContain('验法说明');
-    expect(row.querySelector('.check-method')!.textContent).toContain('重启 Agent，再读取初始化状态和绑定。');
+    expect(row.querySelector('.check-method')).toBeNull();
     expect(row.textContent).not.toContain('完整检查不能遗漏');
     row.click();
+    expect(dom.el('evidence-context').querySelector('.check-method')!.textContent).toContain('验法说明');
+    expect(dom.el('evidence-context').querySelector('.check-method')!.textContent).toContain('重启 Agent，再读取初始化状态和绑定。');
     expect(dom.el('evidence-context').textContent).toContain('完整检查不能遗漏');
   });
   it('同一检查绑定六条断言，六条实测与证据全部保留，0 false null 不混为缺失', () => {
@@ -114,7 +115,8 @@ describe('可读验收清单', () => {
     delete check.title; delete check.method;
     const dom = renderDom(data), rows = dom.el('checks').querySelectorAll('.check');
     expect(rows[0].querySelector('.check-name')!.textContent).toBe(check.expectation);
-    expect(rows[0].querySelector('.check-method')!.textContent).toContain('未提供验法说明');
+    rows[0].click();
+    expect(dom.el('evidence-context').querySelector('.check-method')!.textContent).toContain('未提供验法说明');
     expect(rows[1].dataset.state).toBe('unverified');
     rows[1].click();
     expect(dom.el('evidence-panel').textContent).toContain('未执行或未绑定');
@@ -174,7 +176,8 @@ describe('可读验收清单', () => {
       assertion('v1', 0, { kind: 'console', expect: { check: { noError: true }, scope: 'action' }, actual: { actual: '0 条错误', complete: true } }),
       assertion('v2', 0, { kind: 'console', expect: { console: { check: { noError: true }, scope: 'action' } }, actual: { actual: '0 条错误', complete: true } }),
     ];
-    const dom = renderDom(report(events)), method = dom.el('checks').querySelector('.check-method')!;
+    const dom = renderDom(report(events)); dom.el('checks').querySelector('.check')!.click();
+    const method = dom.el('evidence-context').querySelector('.check-method')!;
     expect(method.textContent).toContain('日志断言 · action');
     expect(method.textContent).not.toContain('session');
   });

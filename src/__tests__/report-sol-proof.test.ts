@@ -862,7 +862,7 @@ describe('report 真实判定回归（review-r2 反例）', () => {
     expect(dom.el('case-count').textContent).toContain('1 失败');
     expect(dom.el('cases').querySelectorAll('.case-row')).toHaveLength(2);
     expect(dom.el('case-name').textContent).toContain('接口监控断言');
-    expect(checkCards(dom).map(card => card.textContent).join('')).toContain('接口断言');
+    expect(checkCards(dom).map(card => card.textContent).join('')).toContain('接口字段');
   });
 
   it('接口断言：显示接口与状态，接口证据折叠，不露技术字段', () => {
@@ -872,7 +872,7 @@ describe('report 真实判定回归（review-r2 反例）', () => {
       coverage: { plan: ['接口监控'], executed: ['接口监控'], missing: [], unplanned: [] },
     }));
     selectCheck(dom);
-    const checks = checkCards(dom).map(card => card.textContent).join('') + dom.el('evidence-panel').textContent;
+    const checks = checkCards(dom).map(card => card.textContent).join('') + dom.el('evidence-context').textContent + dom.el('evidence-panel').textContent;
     expect(checks).toContain('接口断言 · GET /api/item/stock');
     expect(checks).toContain('接口状态');
     expect(checks).toContain('200');

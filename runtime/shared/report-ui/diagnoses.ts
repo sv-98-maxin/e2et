@@ -1,7 +1,8 @@
 /** 不能单独执行；依赖 core 的 DOM helper 和 views 的 valueNode，位于 actions 之前。 */
 export const reportClientDiagnoses = String.raw`
-  function renderDiagnoses(testCase) {
-    const root = get('diagnoses'), diagnoses = testCase.failure_diagnoses || [];
+  function renderDiagnoses(testCase, selected) {
+    const root = get('diagnoses'), ids = selected ? new Set(selected.events.map(event => event.id)) : undefined;
+    const diagnoses = (testCase.failure_diagnoses || []).filter(diagnosis => !ids || !diagnosis.failure_event_id || ids.has(diagnosis.failure_event_id));
     root.replaceChildren(); root.hidden = diagnoses.length === 0;
     if (!diagnoses.length) return;
     root.append(node('h2', '', '为什么失败'));
