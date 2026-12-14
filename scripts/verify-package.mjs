@@ -624,7 +624,7 @@ async function main() {
   assert(Object.values(lock.packages).every(pkg => !pkg.resolved || pkg.resolved.startsWith('https://registry.npmjs.org/')), 'Private lockfile registry');
   const archiveFiles = execFileSync('tar', ['-tzf', tarball], { encoding: 'utf8' }).trim().split('\n');
   assert(archiveFiles.every(file => file.startsWith('package/') && !file.split('/').includes('..')), 'Unsafe archive path');
-  assert(archiveFiles.every(file => /^package\/(dist\/|skills\/e2et\/|runtime\/|third-party-notices\/|package\.json$|README(?:\.zh-CN)?\.md$|CHANGELOG\.md$|LICENSE$|THIRD_PARTY_NOTICES\.md$)/.test(file)), 'Unexpected package content');
+  assert(archiveFiles.every(file => /^package\/(dist\/|skills\/e2et\/|runtime\/|third-party-notices\/|package\.json$|README(?:-en)?\.md$|CHANGELOG\.md$|LICENSE$|THIRD_PARTY_NOTICES\.md$)/.test(file)), 'Unexpected package content');
   assert(!archiveFiles.some(file => file.includes('/__tests__/')), 'Unit tests leaked into the package');
   const archive = name => execFileSync('tar', ['-xOf', tarball, `package/${name}`], { maxBuffer: 32 * 1024 * 1024 });
   const packed = JSON.parse(archive('package.json').toString('utf8'));
