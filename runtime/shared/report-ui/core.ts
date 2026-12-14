@@ -42,7 +42,7 @@ export const reportClientCore = String.raw`
   const scopes = [];
   let currentCase = 0, selectedCheck, lastFocus;
   let statFilter = 'all';
-  let currentScope, checkQuery = '', passExpanded = false;
+  let selectedScope, checkQuery = '';
 
   function checkCoverage(caseIndex, scenario, check) {
     const coverage = data.cases[caseIndex].acceptanceCoverage;
@@ -87,6 +87,7 @@ export const reportClientCore = String.raw`
     if (rest.length) scopes.push({ caseIndex, group: undefined, name: groups.size ? '其他步骤' : caseName(testCase), allEvents: rest, events: rest });
     if (!scopes.some(scope => scope.caseIndex === caseIndex)) scopes.push({ caseIndex, group: undefined, name: caseName(testCase), allEvents: allEvents[caseIndex], events: timelineOf(allEvents[caseIndex]) });
   });
+  const caseScopes = data.cases.map((_, caseIndex) => scopes.filter(scope => scope.caseIndex === caseIndex));
   function scopeState(scope) {
     const testCase = data.cases[scope.caseIndex];
     const wholeCase = scope.group === undefined && !scope.scenario;

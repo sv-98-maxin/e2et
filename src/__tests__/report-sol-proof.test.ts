@@ -179,10 +179,7 @@ describe('report 真实判定回归（review-r2 反例）', () => {
     expect(json.conclusion).toBe('BLOCKED');
     // B 不被报「未执行」
     const directory = renderDom(json).el('scenarios').querySelectorAll('.scenario');
-    const entry = (name: string) => directory.find(item => item.textContent.startsWith(name) || item.textContent.includes(name))!;
-    expect(entry('A').textContent).toContain('通过');
-    expect(entry('B').textContent).toContain('通过');
-    expect(entry('B').textContent).not.toContain('未执行');
+    expect(directory.map(item => item.getAttribute('aria-label'))).toEqual(expect.arrayContaining(['A · 通过', 'B · 通过']));
   });
 
   // finding 4: 一个无 group execute 后 A、B 两个独立断言组
@@ -197,12 +194,7 @@ describe('report 真实判定回归（review-r2 反例）', () => {
     // B 有 assert 通过且 A 也通过，但缺断言后完成态截图 → BLOCKED（finding 8），不被报「未执行」
     expect(json.conclusion).toBe('BLOCKED');
     const directory = renderDom(json).el('scenarios').querySelectorAll('.scenario');
-    for (const name of ['A', 'B']) {
-      const entry = directory.find(item => item.textContent.includes(name))!;
-      // 两组都缺完成态截图 → 阻断，但都保留了显式断言事实
-      expect(entry.textContent).toContain('阻断');
-      expect(entry.textContent).not.toContain('未执行');
-    }
+    expect(directory.map(item => item.getAttribute('aria-label'))).toEqual(expect.arrayContaining(['A · 阻断', 'B · 阻断']));
   });
 
   // finding 5: capture.api 真实 from {path,nav,call_index,req_id}，report 消费 req_id

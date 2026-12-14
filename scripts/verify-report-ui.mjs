@@ -36,11 +36,14 @@ const scenario = (id, goal, checks) => ({
 const document = { schemaVersion: 1, scenarios: [
   scenario('r1', 'Source PASS 报告展示默认视图、清单列与证据', [
     ui('r1-view', '默认视图停在验收清单', '打开 Source PASS 报告后读取清单区与回放区可见性。', '清单工作区可见，回放区隐藏'),
+    ui('r1-scenario-names', '默认可直接阅读场景名称', '读取导航首个场景目标和标题实际渲染宽度。', '标题与冻结目标相同，宽度大于 40 px，不是屏幕阅读器专用文本'),
     ui('r1-columns', '清单行展示状态圆与检查标题', '读取验收清单行的状态圆点与检查标题。', '清单行包含状态圆点与检查标题'),
     ui('r1-values', '清单可读实际值', '读取清单区域内的本次实测值文本。', '清单显示本次输入的真实值'),
     ui('r1-no-technical', '顶部不暴露技术入口', '统计报告顶部技术入口元素数量。', '顶部没有技术入口元素'),
     ui('r1-empty-hint', '未选中时给出引导', '未点击任何验收项时读取证据区文本。', '证据区显示 选择一项验收结果'),
     ui('r1-evidence', '选中后展示证据', '点击第一项验收项按钮后读取证据标签可见性。', '证据标签可见'),
+    ui('r1-scope', '选择场景只切换清单范围', '已有证据时切换到第二个场景，读取清单标题、验收项和证据标签。', '第二个场景的标题和验收项可见，上个场景的项和证据已清除'),
+    ui('r1-all-scopes', '返回全部场景恢复分组', '点击全部场景后读取场景分组标题和原验收项。', '显示原场景分组和原验收项，不自动打开证据'),
     ui('r1-default-env', '默认环境不显示标签', '读取当前用例环境标签的可见性与文本。', '环境标签隐藏且文本为空'),
   ]),
   scenario('r2', 'Replay 比较失败报告显示真实预期与实际值', [
@@ -129,7 +132,9 @@ export async function verifyReportUi({ invoke, workRoot, artifacts, fileSha, rea
   assert.equal(comparisonPre.env, 'pre');
   const gap = gapEvidence(products.replayFail);
   assert(typeof products.sourceUiCheckId === 'string' && products.sourceUiCheckId, 'Missing source UI check id');
-  assert.equal(factsOf(products.sourcePass).result, 'PASS');
+  const sourceFacts = factsOf(products.sourcePass);
+  assert.equal(sourceFacts.result, 'PASS');
+  const [firstScenario, secondScenario] = sourceFacts.cases[0].acceptance.document.scenarios;
   const mergeFacts = factsOf(products.merge);
   assert.deepEqual(mergeFacts.cases.map(item => item.result), ['PASS', 'FAIL', 'BLOCKED'], 'merge sources changed');
   const mergeLinks = Array.isArray(mergeFacts.links) ? mergeFacts.links : [];
@@ -194,10 +199,13 @@ export async function verifyReportUi({ invoke, workRoot, artifacts, fileSha, rea
     await visibility('r1-view', 'r1', 'css=#check-workspace', 'visible');
     await visibility('r1-view', 'r1', 'css=#replay-section', 'hidden');
     await shot('r1-view', 'r1');
+    const firstScenarioName = 'css=#scenarios .scenario[data-index="0"] > .scenario-name';
+    await element('r1-scenario-names', 'r1', firstScenarioName, 'text', '== ' + JSON.stringify(firstScenario.goal));
+    await element('r1-scenario-names', 'r1', firstScenarioName, 'rect.width', '> 40');
+    await shot('r1-scenario-names', 'r1');
     await element('r1-columns', 'r1', 'css=#checks article.check .status-circle', 'count', '> 0');
     await element('r1-columns', 'r1', 'css=#checks article.check .check-title', 'count', '> 0');
     await shot('r1-columns', 'r1');
-    await click('r1-expand', 'r1', 'css=.pass-group');
     await text('r1-values', 'r1', products.sourceFieldValue, 'css=#checks');
     await shot('r1-values', 'r1');
     await element('r1-no-technical', 'r1', 'css=.technical-links', 'count', '== 0');
@@ -207,6 +215,17 @@ export async function verifyReportUi({ invoke, workRoot, artifacts, fileSha, rea
     await click('r1-select', 'r1', firstCheck);
     await visibility('r1-evidence', 'r1', 'css=#evidence-tabs', 'visible');
     await shot('r1-evidence', 'r1');
+    await click('r1-pick-scope', 'r1', 'css=#scenarios .scenario[data-index="1"]');
+    await element('r1-scope', 'r1', 'css=#check-heading', 'text', '== ' + JSON.stringify('02 · ' + secondScenario.goal));
+    await element('r1-scope', 'r1', 'css=#checks .check[data-plan-id]', 'count', '== ' + secondScenario.checks.length);
+    await element('r1-scope', 'r1', firstCheck, 'count', '== 0');
+    await visibility('r1-scope', 'r1', 'css=#evidence-tabs', 'hidden');
+    await shot('r1-scope', 'r1');
+    await click('r1-pick-all', 'r1', 'css=#scenarios .scenario-all');
+    await element('r1-all-scopes', 'r1', 'css=#checks .check-scope', 'count', '> 1');
+    await element('r1-all-scopes', 'r1', firstCheck, 'count', '== 1');
+    await visibility('r1-all-scopes', 'r1', 'css=#evidence-tabs', 'hidden');
+    await shot('r1-all-scopes', 'r1');
     await visibility('r1-default-env', 'r1', 'css=#environment', 'hidden');
     await element('r1-default-env', 'r1', 'css=#environment', 'text', '== ""');
     await shot('r1-default-env', 'r1');
@@ -282,7 +301,6 @@ export async function verifyReportUi({ invoke, workRoot, artifacts, fileSha, rea
     await visibility('r5-close', 'r5', 'css=#replay-section', 'hidden');
     await visibility('r5-close', 'r5', 'css=#check-workspace', 'visible');
     await shot('r5-close', 'r5');
-    await click('r5-expand', 'r5', 'css=.pass-group');
     await click('r5-media-select', 'r5', firstCheck);
     await click('r5-media-tab', 'r5', 'css=#evidence-image');
     await element('r5-media', 'r5', 'css=#evidence-panel img', 'count', '> 0');

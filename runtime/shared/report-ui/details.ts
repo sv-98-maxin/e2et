@@ -5,7 +5,8 @@ export const reportClientDetails = String.raw`
     const title = plan ? plan.title || plan.expectation : event ? assertionTitle(event) : scope.name;
     const stateLabel = (state === 'pass' ? '✓ ' : ['fail', 'error'].includes(state) ? '✗ ' : '! ') + states[state];
     const badgeClass = state === 'pass' ? 'pass' : state === 'fail' || state === 'error' ? 'fail' : 'warn';
-    const context = [node('span', 'evidence-badge ' + badgeClass, stateLabel), node('h3', '', title), node('p', 'evidence-sub', scope.name + (plan && plan.method ? ' · ' + plan.method : ''))];
+    const context = [node('p', 'evidence-scope', scopeLabel(scope)), node('span', 'evidence-badge ' + badgeClass, stateLabel), node('h3', '', title)];
+    if (plan && plan.method) context.push(node('p', 'evidence-sub', plan.method));
     if (entry.coverage && entry.coverage.missing) entry.coverage.missing.forEach(missing => context.push(node('p', 'check-missing', missing)));
     const trigger = triggerContext(scope); if (trigger) context.push(trigger);
     const method = node('details', 'check-method');
@@ -69,8 +70,11 @@ export const reportClientDetails = String.raw`
     selectedEvidence = undefined; selectedCheck = undefined;
     get('evidence-tabs').hidden = true;
     get('evidence-context').replaceChildren(node('h3', '', '选择一项验收结果'), node('p', 'evidence-sub', '点击验收清单中的任意一项，查看详情。'));
-    get('evidence-panel').replaceChildren(node('p', 'empty', '当前没有选中的验收项。'));
-    renderDiagnoses(data.cases[currentCase]); showWorkspacePanel('checks');
+    const panel = get('evidence-panel'); panel.setAttribute('aria-labelledby', 'evidence-context');
+    panel.replaceChildren(node('p', 'empty', '当前没有选中的验收项。'));
+    if (selectedScope) { const diagnoses = get('diagnoses'); diagnoses.replaceChildren(); diagnoses.hidden = true; }
+    else renderDiagnoses(data.cases[currentCase]);
+    showWorkspacePanel('checks');
   }
   function renderStepTimeline(entry) {
     const ids = new Set(entry.events.map(event => event.id)), end = Math.max(...entry.events.map(event => event.sequence));

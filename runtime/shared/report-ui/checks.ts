@@ -220,16 +220,15 @@ export const reportCheckContextProjection = String.raw`
     const actionId = event && (event.type === 'action' ? event.id : event.actionId);
     return actionId ? allEvents[scope.caseIndex].find(item => item.type === 'action' && (item.id === actionId || item.actionId === actionId)) : undefined;
   }
-  function checkContext(scope, event, plan) {
-    if (plan && scope.scenario) return scope.scenario.goal;
+  function checkContext(scope, event) {
     const action = actionForEvent(scope, event);
     if (action && action.intent) return actionTitle(action);
-    return scope.scenario ? scope.scenario.goal : '页面检查';
+    return '页面检查';
   }`;
 export const reportEntriesProjection = String.raw`
   function caseEntries(caseIndex) {
     const entries = [], seen = new Set();
-    scopes.filter(scope => scope.caseIndex === caseIndex).forEach(scope => {
+    caseScopes[caseIndex].forEach(scope => {
       const handled = new Set();
       if (scope.scenario) scope.scenario.checks.forEach(plan => {
         const events = boundEvents(scope.caseIndex, scope.scenario, plan);
@@ -257,6 +256,11 @@ export const reportEntriesProjection = String.raw`
     return coverage.status;
   }
   function entryIsApi(entry) { return entry.events.some(event => event.kind === 'api' || event.kind === 'request'); }
+  const supportCheckLabels = { request: '请求', api: '响应', data: '数据', console: '日志' };
+  function supportCheckLabel(events) {
+    const labels = new Set(events.map(event => supportCheckLabels[event.kind]));
+    if (labels.size === 1) return labels.values().next().value;
+  }
   function checkSubject(event) {
     const expect = assertionSpec(event);
     if (event.kind === 'api' || event.kind === 'request') return expect.path || expect.header || '接口字段';

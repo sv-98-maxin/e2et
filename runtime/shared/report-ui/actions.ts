@@ -11,33 +11,25 @@ export const reportClientActions = String.raw`
       const isSelected = row.dataset.key === selectedCheck;
       row.classList.toggle('selected', isSelected);
       row.querySelector('.check-open').setAttribute('aria-pressed', String(isSelected));
-      if (isSelected && row.hidden) { passExpanded = true; checkRows.filter(item => item.dataset.state === 'pass').forEach(item => { item.hidden = false; }); }
     });
-    const group = get('checks').querySelector('.pass-group');
-    if (group && passExpanded) { group.setAttribute('aria-expanded', 'true'); group.textContent = group.textContent.replace('▸', '▾'); }
-    get('scenarios').querySelectorAll('.scenario').forEach(item => item.setAttribute('aria-current', String(Number(item.dataset.index) === scopes.indexOf(entry.scope))));
     get('evidence-tabs').hidden = false;
     renderEvidence(entry, entryIsApi(entry) ? 'api' : 'compare');
     renderDiagnoses(data.cases[currentCase], entry); showWorkspacePanel('evidence');
   }
-  function selectScope(index) {
-    const scope = scopes[index];
-    const target = caseEntries(scope.caseIndex).find(entry => entry.scope === scope && ['fail', 'error', 'unverified', 'not_run'].includes(entryState(entry))) || caseEntries(scope.caseIndex).find(entry => entry.scope === scope);
-    if (target) {
-      if (!entryMatches(target)) { statFilter = 'all'; checkQuery = ''; get('search').value = ''; renderChecksForScope(currentScope); }
-      selectEvidence(target); checkRows.find(row => row.dataset.key === selectedCheck).scrollIntoView({ block: 'nearest' });
-    } else renderEmptyEvidence();
+  function selectChecklistScope(scope, filter = 'all') {
+    selectedScope = scope; statFilter = filter; selectedCheck = undefined;
+    checkQuery = ''; get('search').value = '';
+    renderChecks();
+    get('check-list-col').scrollTop = 0;
   }
   function selectCase(caseIndex) {
-    currentCase = caseIndex; selectedCheck = undefined; selectedEvidence = undefined;
-    statFilter = 'all'; checkQuery = ''; passExpanded = false; get('search').value = '';
+    currentCase = caseIndex;
     get('cases').querySelectorAll('.case-row').forEach(row => row.setAttribute('aria-current', String(Number(row.dataset.case) === caseIndex)));
-    renderDirectory();
-    const scope = scopes.find(scope => scope.caseIndex === caseIndex);
-    renderContext(scope);
+    renderDirectory(caseEntries(caseIndex));
+    renderContext(caseScopes[caseIndex][0]);
     renderSteps({ caseIndex, events: allEvents[caseIndex], allEvents: allEvents[caseIndex] });
     setReplayGate(caseIndex);
-    renderChecks(scope);
+    selectChecklistScope();
   }
   const replayRaf = callback => typeof requestAnimationFrame === 'function' ? requestAnimationFrame(callback) : setTimeout(callback, 16);
   const replayCancelRaf = id => typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame(id) : clearTimeout(id);
@@ -167,7 +159,7 @@ export const reportClientActions = String.raw`
     }
     dialogKind = ''; if (lastFocus && lastFocus.isConnected) lastFocus.focus();
   });
-  get('search').addEventListener('input', event => { checkQuery = event.target.value.trim().toLowerCase(); renderChecksForScope(currentScope); });
+  get('search').addEventListener('input', event => { checkQuery = event.target.value.trim().toLowerCase(); renderChecks(); });
   let darkTheme = false;
   function applyTheme() { document.documentElement.dataset.theme = darkTheme ? 'dark' : 'light'; get('theme').textContent = darkTheme ? '浅色' : '深色'; }
   get('theme').addEventListener('click', () => { darkTheme = !darkTheme; applyTheme(); });

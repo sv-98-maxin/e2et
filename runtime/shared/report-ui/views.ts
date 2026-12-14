@@ -57,14 +57,21 @@ export const reportClientViews = String.raw`
     get('case-count').textContent = data.cases.length + ' 个用例 · ' + passed + ' 通过' + (failed ? ' · ' + failed + ' 失败' : '') + (blocked ? ' · ' + blocked + ' 阻断' : '');
     get('directory').hidden = data.cases.length <= 1;
   }
-  function renderDirectory() {
-    const root = get('scenarios'); root.replaceChildren();
-    scopes.forEach((scope, index) => {
-      if (scope.caseIndex !== currentCase) return;
-      const state = scopeState(scope), entry = button('', () => selectScope(index), 'nav-item scenario');
-      entry.dataset.index = String(index); entry.title = scope.name + ' · ' + states[state]; entry.setAttribute('aria-label', entry.title);
-      const content = node('span', 'sr-only'); content.append(node('span', 'scenario-name', scope.name), badge(state));
-      entry.append(node('span', '', String(root.children.length + 1).padStart(2, '0')), node('span', 'nav-dot ' + state), content); root.append(entry);
+  function scopeNumber(scope) { return String(caseScopes[scope.caseIndex].indexOf(scope) + 1).padStart(2, '0'); }
+  function scopeLabel(scope) { return scopeNumber(scope) + ' · ' + scope.name; }
+  function renderDirectory(entries) {
+    const root = get('scenarios'), counts = new Map();
+    entries.forEach(entry => counts.set(entry.scope, (counts.get(entry.scope) || 0) + 1));
+    const all = button('', () => selectChecklistScope(), 'nav-item scenario-all');
+    all.setAttribute('aria-controls', 'check-list-col');
+    all.append(node('span', '', '全部场景'), node('span', 'scenario-count', entries.length));
+    root.replaceChildren(all);
+    caseScopes[currentCase].forEach(scope => {
+      const state = scopeState(scope), entry = button('', () => selectChecklistScope(scope), 'nav-item scenario');
+      entry.dataset.index = String(scopes.indexOf(scope)); entry.title = scope.name + ' · ' + states[state];
+      entry.setAttribute('aria-label', entry.title); entry.setAttribute('aria-controls', 'check-list-col');
+      entry.append(node('span', 'scenario-number', scopeNumber(scope)), node('span', 'scenario-name', scope.name), node('span', 'nav-dot ' + state), node('span', 'scenario-count', counts.get(scope) || 0));
+      root.append(entry);
     });
   }
   function renderStats(entries) {
@@ -72,8 +79,9 @@ export const reportClientViews = String.raw`
     entries.forEach(entry => counts[checkBucket(entry)]++);
     root.replaceChildren(); root.setAttribute('aria-label', '当前用例验收项统计');
     [['fail', '失败'], ['pass', '通过'], ['warn', '未核销'], ['all', '全部']].forEach(([filter, label]) => {
-      const item = button('', () => { statFilter = filter; renderChecksForScope(currentScope); get('stats-bar').querySelector('[data-filter="' + filter + '"]').focus(); }, 'stat-item');
-      item.dataset.filter = filter; item.classList.toggle('sel', statFilter === filter); item.setAttribute('aria-pressed', String(statFilter === filter));
+      const item = button('', () => { selectChecklistScope(undefined, filter); get('stats-bar').querySelector('[data-filter="' + filter + '"]').focus(); }, 'stat-item');
+      const active = !selectedScope && statFilter === filter;
+      item.dataset.filter = filter; item.classList.toggle('sel', active); item.setAttribute('aria-pressed', String(active));
       item.title = '当前用例 · ' + label + ' ' + counts[filter] + ' 项';
       const body = node('span'); body.append(node('span', 'stat-number', counts[filter]), node('span', 'stat-label', label));
       item.append(node('span', 'stat-icon ' + filter), body); root.append(item);
@@ -148,8 +156,11 @@ export const reportClientViews = String.raw`
     if (event) { row.dataset.eventId = event.id; if (event.actionId) row.dataset.actionId = event.actionId; }
     row.addEventListener('click', click => { if (!click.target.closest('details,button')) selectEvidence(entry); });
     const title = plan ? plan.title || plan.expectation : assertionTitle(event), body = node('div', 'check-body'), head = node('div', 'check-head check-text');
-    const control = button(title, () => selectEvidence(entry), 'check-open check-name check-title'); control.setAttribute('aria-pressed', 'false'); control.title = title;
-    head.append(control, node('div', 'check-subtitle', checkContext(scope, event, plan)));
+    const control = button(title, () => selectEvidence(entry), 'check-open check-name check-title'); control.title = title;
+    const selected = row.dataset.key === selectedCheck;
+    row.classList.toggle('selected', selected); control.setAttribute('aria-pressed', String(selected));
+    head.append(control);
+    if (!plan) head.append(node('div', 'check-subtitle', checkContext(scope, event)));
     if (entry.coverage && entry.coverage.missing) entry.coverage.missing.forEach(missing => { const hint = node('p', 'check-missing', missing); hint.title = missing; head.append(hint); });
     const circle = node('span', 'status-circle ' + bucket, bucket === 'pass' ? '✓' : bucket === 'fail' ? '✗' : '!'); circle.setAttribute('aria-label', states[state]);
     body.append(circle, head);
@@ -158,7 +169,12 @@ export const reportClientViews = String.raw`
       const actual = assertionActual(event);
       if (actual.present) { const full = String(actualSummary(event) ?? comparisonText(actual.value)), chip = node('span', 'check-chip ' + bucket, full); chip.title = full; right.append(chip); }
     }
-    right.append(node('span', 'check-chip ' + (role || 'warn'), role === 'ui' ? 'UI' : role === 'support' ? '辅助' : '未声明'));
+    const label = role === 'ui' ? '页面' : role === 'support' ? supportCheckLabel(events) : '未声明';
+    if (label) {
+      const chip = node('span', 'check-chip ' + (role || 'warn'), label);
+      if (role === 'support') chip.title = '核对记录，不替代页面验收';
+      right.append(chip);
+    }
     if (bucket === 'warn') right.append(node('span', 'check-chip warn', states[state] || '未验证'));
     if (event && Number.isFinite(event.startedAt) && Number.isFinite(event.endedAt)) right.append(node('span', 'check-duration', duration(event)));
     const result = node('details', 'check-results'); result.append(node('summary', '', events.length + ' 条绑定断言'));
@@ -172,30 +188,31 @@ export const reportClientViews = String.raw`
     if (!events.length) result.append(node('span', 'small muted', '无实测值'));
     row.append(node('span', 'check-bar ' + bucket), body, right, result); return row;
   }
-  function renderChecks(scope) { currentScope = scope; renderChecksForScope(scope); }
-  function renderChecksForScope(scope) {
-    const root = get('checks'), entries = caseEntries(scope.caseIndex), filtered = entries.filter(entryMatches);
-    const selected = filtered.find(entry => entryKey(entry) === selectedCheck);
-    const target = selected || filtered.find(entry => checkBucket(entry) === 'fail') || filtered.find(entry => checkBucket(entry) === 'warn') || (statFilter !== 'all' || checkQuery ? filtered[0] : undefined);
-    if (target && checkBucket(target) === 'pass' && statFilter === 'all') passExpanded = true;
+  function renderChecks() {
+    const root = get('checks'), entries = caseEntries(currentCase);
+    const scoped = selectedScope ? entries.filter(entry => entry.scope === selectedScope) : entries;
+    const filtered = scoped.filter(entryMatches), groups = new Map();
+    const index = selectedScope && String(scopes.indexOf(selectedScope));
+    get('scenarios').querySelectorAll('button').forEach(item => item.setAttribute('aria-current', String(item.dataset.index === index)));
+    get('check-heading').textContent = selectedScope ? scopeLabel(selectedScope) : '全部场景 · 验收清单';
+    get('check-count').textContent = filtered.length === scoped.length ? scoped.length + ' 项' : filtered.length + ' / ' + scoped.length + ' 项';
+    if (!filtered.some(entry => entryKey(entry) === selectedCheck)) renderEmptyEvidence();
     root.replaceChildren(); checkRows = []; renderStats(entries);
-    const scopeCounts = new Map(); filtered.forEach(entry => scopeCounts.set(entry.scope, (scopeCounts.get(entry.scope) || 0) + 1));
-    let lastScope;
-    filtered.filter(entry => statFilter !== 'all' || checkBucket(entry) !== 'pass').forEach(entry => {
-      if (entry.scope !== lastScope) { lastScope = entry.scope; if (scopeCounts.get(entry.scope) > 1) root.append(node('h3', 'check-scope', entry.scope.name)); }
-      const row = checkRow(entry); root.append(row); checkRows.push(row);
-    });
-    const passes = statFilter === 'all' ? filtered.filter(entry => checkBucket(entry) === 'pass') : [];
-    if (passes.length) {
-      const group = button('', () => {
-        passExpanded = !passExpanded; group.textContent = '✓ ' + passes.length + ' 项通过 ' + (passExpanded ? '▾' : '▸'); group.setAttribute('aria-expanded', String(passExpanded));
-        checkRows.forEach(row => { if (row.dataset.state === 'pass') row.hidden = !passExpanded; });
-      }, 'pass-group');
-      group.textContent = '✓ ' + passes.length + ' 项通过 ' + (passExpanded ? '▾' : '▸'); group.setAttribute('aria-expanded', String(passExpanded)); group.setAttribute('aria-controls', 'checks'); root.append(group);
-      passes.forEach(entry => { const row = checkRow(entry); row.hidden = !passExpanded; root.append(row); checkRows.push(row); });
+    for (const entry of filtered) {
+      if (!groups.has(entry.scope)) groups.set(entry.scope, []);
+      groups.get(entry.scope).push(entry);
     }
-    get('check-count').textContent = filtered.length === entries.length ? entries.length + ' 项' : filtered.length + ' / ' + entries.length + ' 项';
-    if (!filtered.length) root.append(node('p', entries.length ? 'empty' : 'alert', entries.length ? '没有匹配的验收项，切换筛选或搜索。' : '本用例没有验收项或实际断言；不能证明需求已覆盖。'));
-    if (target) selectEvidence(target); else renderEmptyEvidence();
+    for (const [scope, groupEntries] of groups) {
+      const group = node('section', 'check-group');
+      if (!selectedScope) {
+        const heading = node('h3', 'check-scope', scopeLabel(scope));
+        heading.id = 'check-scope-' + scopes.indexOf(scope);
+        group.setAttribute('aria-labelledby', heading.id); group.append(heading);
+      } else group.setAttribute('aria-labelledby', 'check-heading');
+      const ordered = groupEntries.filter(entry => checkBucket(entry) !== 'pass').concat(groupEntries.filter(entry => checkBucket(entry) === 'pass'));
+      ordered.forEach(entry => { const row = checkRow(entry); group.append(row); checkRows.push(row); });
+      root.append(group);
+    }
+    if (!filtered.length) root.append(node('p', scoped.length ? 'empty' : 'alert', scoped.length ? '没有匹配的验收项，切换筛选或搜索。' : selectedScope ? '这个场景没有验收项。' : '本用例没有验收项或实际断言；不能证明需求已覆盖。'));
   }
 `;

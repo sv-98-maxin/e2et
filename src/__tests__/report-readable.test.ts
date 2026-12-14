@@ -189,15 +189,19 @@ describe('可读验收清单', () => {
     expect(row.querySelector('.check-name')!.textContent).toContain(JSON.stringify(expected));
     expect(row.textContent).not.toContain('[object Object]');
   });
-  it('单检查场景不重复显示同名分组行，多检查场景保留场景标题', () => {
+  it('全部场景按标题分组，选择场景后只在清单表头显示一次', () => {
     const events = [assertion('v1', true)];
     const single = report(events);
     single.cases[0].acceptance!.document.scenarios[0].checks = [single.cases[0].acceptance!.document.scenarios[0].checks[0]!];
     single.cases[0].acceptanceCoverage = computeAcceptanceCoverage(single.cases[0].acceptance!.document, events);
-    expect(renderDom(single).el('checks').querySelectorAll('.check-scope')).toHaveLength(0);
+    const dom = renderDom(single);
+    expect(dom.el('checks').querySelectorAll('.check-scope').map(item => item.textContent)).toEqual(['01 · 安装期间重启恢复']);
+    dom.el('scenarios').querySelector('.scenario')!.click();
+    expect(dom.el('check-heading').textContent).toBe('01 · 安装期间重启恢复');
+    expect(dom.el('checks').querySelectorAll('.check-scope')).toHaveLength(0);
 
     const multiple = report(events);
-    expect(renderDom(multiple).el('checks').querySelectorAll('.check-scope').map(item => item.textContent)).toEqual(['安装期间重启恢复']);
+    expect(renderDom(multiple).el('checks').querySelectorAll('.check-scope').map(item => item.textContent)).toEqual(['01 · 安装期间重启恢复']);
   });
   it('汇总用例目录突出测试标题，只保留用例编号并隐藏sessionId', () => {
     const data = report([assertion('v1', true)]);

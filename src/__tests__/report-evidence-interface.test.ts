@@ -105,6 +105,28 @@ describe('报告证据与结果范围 UI 合同', () => {
     expect(dom.el('coverage').textContent).not.toContain('需求覆盖');
   });
 
+  it.each([['request', '请求'], ['api', '响应'], ['data', '数据'], ['console', '日志']])('清单把 %s 标成「%s」，不改检查角色', (kind, label) => {
+    const { data, testCase } = report();
+    testCase.events!.find(event => event.id === 'api')!.kind = kind;
+    const dom = renderDom(data);
+    const row = dom.el('checks').querySelector('[data-plan-id="stock-api"]')!;
+    expect(row.querySelector('.check-chip.support')?.textContent).toBe(label);
+    expect(row.dataset.role).toBe('support');
+    expect(dom.el('checks').querySelector('.check-chip.ui')?.textContent).toBe('页面');
+  });
+
+  it('同一项有不同记录来源，或没有绑定记录时，不猜来源标签', () => {
+    const { data, testCase, api } = report();
+    const event = testCase.events!.find(item => item.id === 'api')!;
+    testCase.events!.push({ ...event, id: 'request', sequence: 7, kind: 'request' });
+    api.eventIds.push('request');
+    const check = () => renderDom(data).el('checks').querySelector('[data-plan-id="stock-api"]')!;
+    expect(check().querySelectorAll('.check-chip.support')).toHaveLength(0);
+    testCase.events = testCase.events!.filter(item => item.id !== 'request' && item.id !== 'api');
+    api.eventIds.length = 0;
+    expect(check().querySelectorAll('.check-chip.support')).toHaveLength(0);
+  });
+
   it('API 项默认打开请求与响应，展示准确请求、响应、预期实际，不带无关请求或截图', () => {
     const { data } = report(), original = JSON.stringify(data), dom = renderDom(data);
     const row = select(dom, 'stock-api');
