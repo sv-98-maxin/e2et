@@ -2,7 +2,7 @@
 name: e2et
 description: 用 e2et 测试或操作网页、录制保存和回放用例、生成或汇总原生 HTML 报告。测试失败时读取原证据，必要时调试 JavaScript 异常和局部变量，并把原因及来源补进原生报告。也用于等人或离页工作时暂停录像、查询命令、导入 Cookie/storageState、复用 Chrome 登录态和处理 CLI 调用失败。
 metadata:
-  version: "0.5.0"
+  version: "0.6.0"
   author: shenwei
   category: testing
   tags: [e2e, e2et, verification, trace]
